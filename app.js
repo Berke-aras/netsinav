@@ -204,7 +204,7 @@ function ExamTable({ exams }) {
 
 function Exams() {
   const [exams] = useLoad(() => api('/exams'));
-  return html`<div class="wrap stack"><div class="row"><h1 class="grow">Sınavlar</h1><a class="btn" href="#/paylasilan">${ic('share')} Paylaşılan denemeler</a><a class="btn accent" href="#/sinav/yeni">+ Yeni sınav</a></div><${ExamTable} exams=${exams}/></div>`;
+  return html`<div class="wrap stack"><div class="row"><h1 class="grow">Sınavlar</h1><a class="btn" href="#/kazanim-kitapcik">${ic('book')} Kazanım kitapçığı</a><a class="btn" href="#/paylasilan">${ic('share')} Paylaşılan denemeler</a><a class="btn accent" href="#/sinav/yeni">+ Yeni sınav</a></div><${ExamTable} exams=${exams}/></div>`;
 }
 function Shared() {
   const [list, , err] = useLoad(() => api('/shared'));
@@ -668,6 +668,7 @@ function Results({ exam }) {
         ${up.map(r => html`<div class="row small" style="margin:6px 0"><span class="grow">${r.name}</span><b class="mono">${fmt(r.score)}</b> <${Delta} v=${r.delta}/></div>`)}</div>`
       : html`<div class="card"><h3 class="row">${ic('book')} Ders ortalamaları</h3>${rep.sectionAvg.map(s => html`<div class="row small" style="margin:6px 0"><span class="grow">${s.name}</span><b class="mono">${fmt(s.net)}</b><span class="mute">/${s.count}</span><div style="width:90px"><${Bar} v=${s.net} max=${s.count}/></div></div>`)}</div>`}
     </div>
+    ${rep.kazanim.some(k => k.p < 0.5) && html`<div class="row"><button onClick=${() => kitapcikAc(rep.kazanim.filter(k => k.p < 0.5).map(k => k.name))}>${ic('book')} Zayıf kazanımlardan kitapçık</button><span class="small mute">Başarısı %50'nin altındaki ${rep.kazanim.filter(k => k.p < 0.5).length} kazanım</span></div>`}
     <div class="tabs">${[['liste', 'Sıralama'], ['ders', 'Dersler'], ['soru', 'Soru analizi'], ['kazanim', 'Kazanımlar'], ['sube', 'Şubeler']].map(([k, tt]) => html`<a href="javascript:" class=${view === k ? 'on' : ''} onClick=${() => setView(k)}>${tt}</a>`)}</div>
     ${view === 'liste' && html`<div class="stack">
       <div class="row"><select value=${br} onChange=${e => setBr(e.target.value)} style="max-width:200px" aria-label="Şube"><option value="">Tüm şubeler</option>${rep.branches.map(b => html`<option>${b.name}</option>`)}</select>
@@ -691,8 +692,8 @@ function Results({ exam }) {
       <div class="card"><h3>Şık dağılımı</h3><div class="tbl-wrap" style="border:0;max-height:420px"><table><thead><tr><th>Soru</th><th>Cevap</th>${[...OPTS.slice(0, exam.options)].map(o => html`<th class="n">${o}</th>`)}<th class="n">Boş</th><th class="n">Başarı</th><th class="n">Ayırt.</th></tr></thead><tbody>
         ${rep.questions.map(q => html`<tr><td>${exam.sections[q.section].name} ${q.qn}</td><td><b>${q.key}${q.alt ? '/' + q.alt : ''}</b></td>${[...OPTS.slice(0, exam.options)].map(o => html`<td class=${cls('n', (o === q.key || q.alt.includes(o)) && 'ok')}>${q.dist[o] || 0}</td>`)}<td class="n">${q.dist[' '] || 0}</td><td class="n">${pct(q.p)}</td><td class=${cls('n', q.disc != null && q.disc < 0.2 && 'warn')}>${q.disc ?? '—'}</td></tr>`)}</tbody></table></div></div>
     </div>`}
-    ${view === 'kazanim' && (rep.kazanim.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Kazanım / konu</th><th>Sorular</th><th class="n">Başarı</th><th style="width:30%"></th></tr></thead><tbody>
-      ${rep.kazanim.map(k => html`<tr><td style="white-space:normal"><span class="dot" style=${{ background: k.p < 0.5 ? 'var(--bad)' : k.p < 0.7 ? 'var(--warn)' : 'var(--ok)' }}></span>${k.name}</td><td class="small mute" style="white-space:normal">${k.qs.join(', ')}</td><td class="n">${pct(k.p)}</td><td><${Bar} v=${k.p} color=${heat(k.p).replace(/\d+%\)$/, '45%)')}/></td></tr>`)}</tbody></table></div>`
+    ${view === 'kazanim' && (rep.kazanim.length ? html`<div class="tbl-wrap"><table><thead><tr><th>Kazanım / konu</th><th>Sorular</th><th class="n">Başarı</th><th style="width:30%"></th><th></th></tr></thead><tbody>
+      ${rep.kazanim.map(k => html`<tr><td style="white-space:normal"><span class="dot" style=${{ background: k.p < 0.5 ? 'var(--bad)' : k.p < 0.7 ? 'var(--warn)' : 'var(--ok)' }}></span>${k.name}</td><td class="small mute" style="white-space:normal">${k.qs.join(', ')}</td><td class="n">${pct(k.p)}</td><td><${Bar} v=${k.p} color=${heat(k.p).replace(/\d+%\)$/, '45%)')}/></td><td><button class="small-btn" onClick=${() => kitapcikAc([k.name])}>${ic('book', 14)} Kitapçık</button></td></tr>`)}</tbody></table></div>`
       : html`<${Empty} icon=${ic('target', 40)} title="Kazanım girilmemiş" text="Her sorunun konusunu girerseniz sınıfın ve her öğrencinin eksik konularını gösteririz."><a class="btn" href=${`#/sinav/${exam.id}/anahtar`}>Kazanımları ekle</a></${Empty}>`)}
     ${view === 'sube' && html`<div class="tbl-wrap"><table><thead><tr><th>Şube</th><th class="n">Kişi</th>${exam.sections.map(s => html`<th class="n">${s.name.slice(0, 10)}</th>`)}<th class="n">Net</th><th class="n">Puan</th></tr></thead><tbody>
       ${rep.branches.map(b => html`<tr><td><b>${b.name}</b></td><td class="n">${b.count}</td>${b.sections.map(x => html`<td class="n">${fmt(x)}</td>`)}<td class="n">${fmt(b.avgNet)}</td><td class="n"><b>${fmt(b.avgScore)}</b></td></tr>`)}
@@ -1112,7 +1113,76 @@ function PublicKarne({ token }) {
 function StudentPage({ id }) {
   const [d, , err] = useLoad(() => api(`/students/${id}/history`), [id]);
   if (!d) return html`<div class="wrap"><${Loading} err=${err}/></div>`;
-  return html`<div><div class="wrap noprint" style="padding-bottom:0"><a href="#/ogrenciler">← Öğrenciler</a> · <a href=${'#/karne/' + d.student.token} target="_blank">Herkese açık karne linki</a></div><${Karne} data=${d}/></div>`;
+  const weak = d.history.at(-1)?.weak || [];
+  return html`<div><div class="wrap noprint row" style="padding-bottom:0"><a href="#/ogrenciler">← Öğrenciler</a> · <a href=${'#/karne/' + d.student.token} target="_blank">Herkese açık karne linki</a>
+    ${weak.length > 0 && html`<span class="grow"></span><button onClick=${() => kitapcikAc(weak.map(w => w.k), d.student.name + ' — telafi kitapçığı')}>${ic('book')} Eksik konulardan kitapçık</button>`}</div><${Karne} data=${d}/></div>`;
+}
+
+// ---------- kazanım kitapçığı (kurumun tüm soru görsellerinden) ----------
+const KK = 'ns-kk';
+const kkGet = () => { try { return JSON.parse(sessionStorage.getItem(KK)) || {}; } catch { return {}; } };
+const kkSet = v => { try { sessionStorage.setItem(KK, JSON.stringify(v)); } catch {} };
+const kNorm = s => String(s || '').trim().toLocaleLowerCase('tr');
+function kitapcikAc(sec, title = '') { kkSet({ ...kkGet(), sec, title }); go('/kazanim-kitapcik'); }
+const KK_EMPTY = 'Bu kazanım için henüz soru görseli yok. Sınavın Sorular sekmesinden görsel yükleyin ve Cevap anahtarı sekmesinden kazanımları girin.';
+const kkTitle = s => s.title || (s.sec?.length === 1 ? s.sec[0] : 'Konu tarama kitapçığı');
+function KazanimKitapcik() {
+  const [pool, , err] = useLoad(() => api('/kazanim/havuz'));
+  const [s, setS] = useState(() => ({ cols: 2, per: 0, shuffle: false, max: 0, key: true, ...kkGet(), sec: kkGet().sec || [] }));
+  const [qs, setQ] = useState('');
+  if (!pool) return html`<div class="wrap"><${Loading} err=${err}/></div>`;
+  const byN = new Map(pool.kazanimlar.map(k => [kNorm(k.kazanim), k]));
+  const secN = new Set(s.sec.map(kNorm)), missing = s.sec.filter(k => !byN.has(kNorm(k)));
+  const total = pool.kazanimlar.filter(k => secN.has(kNorm(k.kazanim))).reduce((a, k) => a + k.adet, 0);
+  const toggle = k => setS({ ...s, sec: secN.has(kNorm(k)) ? s.sec.filter(x => kNorm(x) !== kNorm(k)) : [...s.sec, k] });
+  const list = pool.kazanimlar.filter(k => !qs || norm(k.kazanim).includes(norm(qs)));
+  const build = () => { kkSet({ ...s, sec: s.sec.filter(k => byN.has(kNorm(k))), seed: Date.now() }); go('/kazanim-kitapcik/yazdir'); };
+  return html`<div class="wrap stack" style="max-width:900px">
+    <div class="row"><a href="#/sinavlar">← Sınavlar</a></div>
+    <div><h1 style="margin:0">Kazanım kitapçığı</h1><p class="mute" style="margin:4px 0 0">Kurumunuzdaki tüm sınavların soru görselleri kazanımlarına göre toplanır. Konu seçin, tek tıkla deneme kitapçığı ve cevap anahtarı hazırlansın.</p></div>
+    ${pool.gorselsiz > 0 && html`<div class="card hint small row">${ic('alert')} Kazanımı girilmiş ${pool.gorselsiz} sorunun görseli yok; bu sorular kitapçığa eklenemez.</div>`}
+    ${!pool.kazanimlar.length ? html`<${Empty} icon=${ic('book', 40)} title="Henüz görselli soru yok" text=${KK_EMPTY}><a class="btn" href="#/sinavlar">Sınavlara git</a></${Empty}>` : html`
+    ${missing.length > 0 && html`<div class="card hint small"><b>${missing.join(', ')}</b> — ${KK_EMPTY}</div>`}
+    <div class="card stack">
+      <div class="row"><input class="grow" type="search" placeholder="Kazanım ara…" value=${qs} onInput=${e => setQ(e.target.value)}/>
+        <button class="link small" onClick=${() => setS({ ...s, sec: [...new Set([...s.sec, ...list.map(k => k.kazanim)])] })}>Listelenenleri seç</button>
+        <button class="link small" onClick=${() => setS({ ...s, sec: [] })}>Temizle</button></div>
+      <div style="max-height:50vh;overflow:auto">${list.map(k => html`<label class="chk" style="margin:6px 0"><input type="checkbox" checked=${secN.has(kNorm(k.kazanim))} onChange=${() => toggle(k.kazanim)}/><span class="grow">${k.kazanim}</span><span class="small mute">${k.adet} soru${k.sinavlar > 1 ? ' · ' + k.sinavlar + ' sınav' : ''}</span></label>`)}
+        ${!list.length && html`<p class="mute small">Aramaya uyan kazanım yok.</p>`}</div>
+      <b>${s.sec.length - missing.length} kazanım · ${total} soru seçili</b>
+    </div>
+    <div class="card stack">
+      <div class="fields"><label>Kitapçık başlığı<input value=${s.title || ''} placeholder=${kkTitle({ sec: s.sec })} onInput=${e => setS({ ...s, title: e.target.value })}/></label>
+        <label>Sütun<select value=${s.cols} onChange=${e => setS({ ...s, cols: +e.target.value })}><option value="1">Tek sütun</option><option value="2">İki sütun</option><option value="3">Üç sütun</option></select></label>
+        <label>Sayfa başına soru<select value=${s.per} onChange=${e => setS({ ...s, per: +e.target.value })}><option value="0">Otomatik (sığdığı kadar)</option>${[2, 4, 6, 8, 10, 12, 16, 20].map(n => html`<option value=${n}>${n} soru</option>`)}</select></label>
+        <label>En fazla soru<input type="number" min="0" placeholder="Sınırsız" value=${s.max || ''} onInput=${e => setS({ ...s, max: Math.max(0, +e.target.value | 0) })}/></label></div>
+      <div class="row"><label class="chk"><input type="checkbox" checked=${s.shuffle} onChange=${e => setS({ ...s, shuffle: e.target.checked })}/> Soruları karıştır</label>
+        <label class="chk"><input type="checkbox" checked=${s.key} onChange=${e => setS({ ...s, key: e.target.checked })}/> Sona cevap anahtarı ekle</label>
+        <span class="grow"></span><button class="primary" disabled=${!total} onClick=${build}>${ic('printer')} Kitapçığı oluştur</button></div>
+    </div>`}
+  </div>`;
+}
+function KazanimPrint({ org }) {
+  const s = kkGet();
+  const [qs, , err] = useLoad(() => s.sec?.length ? api('/kazanim/sorular', { kazanimlar: s.sec }) : Promise.resolve([]));
+  const bar = html`<div class="top noprint"><a href="#/kazanim-kitapcik">← Geri</a><span class="grow">Kazanım kitapçığı <span class="small mute">· PDF için yazdırma penceresinde “PDF olarak kaydet”i seçin. Ölçek %100 olmalı.</span></span><button class="primary" onClick=${() => print()}>${ic('printer')} Yazdır / PDF</button></div>`;
+  if (!qs) return html`<div class="wrap"><${Loading} err=${err}/></div>`;
+  if (!qs.length) return html`<div>${bar}<div class="wrap"><${Empty} icon=${ic('book', 40)} title="Soru bulunamadı" text=${KK_EMPTY}><a class="btn" href="#/kazanim-kitapcik">Kazanım seç</a></${Empty}></div></div>`;
+  // Seçim sırasına göre kazanım grupları; karıştırma grup içinde, sınır gruplar arasında eşit dağıtılır
+  const rnd = seeded(s.seed || 1);
+  const groups = s.sec.map(k => qs.filter(x => kNorm(x.kazanim) === kNorm(k))).filter(g => g.length);
+  if (s.shuffle) for (const g of groups) for (let i = g.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [g[i], g[j]] = [g[j], g[i]]; }
+  if (s.max > 0) { const take = groups.map(() => 0); for (let n = 0, gi = 0; n < s.max && take.some((t, i) => t < groups[i].length); gi = (gi + 1) % groups.length) if (take[gi] < groups[gi].length) { take[gi]++; n++; } groups.forEach((g, i) => g.splice(take[i])); }
+  const items = groups.flat().map((x, i) => ({ ...x, n: i + 1 }));
+  const pages = s.per > 0 ? Array.from({ length: Math.ceil(items.length / s.per) }, (_, i) => items.slice(i * s.per, (i + 1) * s.per)) : [items];
+  const head = html`<div class="bk-head">${org?.logo && html`<img src=${org.logo} alt=""/>`}<div class="grow"><b class="bk-title">${kkTitle(s)}</b><div class="small">${org?.name} · ${items.length} soru</div></div></div>`;
+  return html`<div>${bar}<div class="wrap">
+    ${pages.map((list, pi) => html`<div class="page booklet">${pi === 0 && head}
+      <div class="bk-cols" style=${{ columnCount: s.cols || 2 }}>${list.map((it, j) => html`${(j === 0 ? (pi === 0 || kNorm(it.kazanim) !== kNorm(pages[pi - 1].at(-1).kazanim)) : kNorm(list[j - 1].kazanim) !== kNorm(it.kazanim)) && html`<h3 class="bk-sec">${it.kazanim}</h3>`}
+        <div class="bk-q"><b>${it.n}.</b><img src=${withT('/api/media/' + it.media_id)} alt=""/></div>`)}</div></div>`)}
+    ${s.key !== false && html`<div class="page booklet">${head}<h3 class="bk-sec">Cevap anahtarı</h3>
+      <div class="bk-key-grid" style="grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px 10px">${items.map(it => html`<span>${it.n}. <b>${it.key === 'X' ? 'İptal' : it.key ? [it.key, ...it.alt].join('/') : '—'}</b><br/><span class="small" style="color:#666">${it.sinav} · ${it.ders} ${it.no}</span></span>`)}</div></div>`}
+  </div></div>`;
 }
 
 // ---------- online sınav (öğrenci) ----------
@@ -1363,6 +1433,7 @@ function App() {
   if (needAuth && !authed) { go('/giris'); return null; }
   if (authed && (!p[0] || p[0] === 'giris' || p[0] === 'kayit')) { go('/panel'); return null; }
   if (p[0] === 'oku') return html`<${ExamLoader} id=${p[1]} render=${e => html`<${Scanner} exam=${e}/>`}/><${Toasts}/>`;
+  if (p[0] === 'kazanim-kitapcik' && p[1] === 'yazdir') return html`<${KazanimPrint} org=${me.org}/><${Toasts}/>`;
   if (p[0] === 'yazdir') return html`<${ExamLoader} id=${p[1]} render=${e => html`<${PrintView} exam=${e} org=${me.org} mode=${p[2]} arg=${p[3]}/>`}/><${Toasts}/>`;
   const nav = [['panel', 'Panel'], ['sinavlar', 'Sınavlar'], ['ogrenciler', 'Öğrenciler'], ['ayarlar', 'Ayarlar'], ...(me?.user?.super ? [['yonetim', 'Yönetim']] : [])];
   let page;
@@ -1371,6 +1442,7 @@ function App() {
   else if (p[0] === 'sinavlar') page = html`<${Exams}/>`;
   else if (p[0] === 'sinav' && p[1] === 'yeni') page = html`<${NewExam}/>`;
   else if (p[0] === 'okut') page = html`<${ScanPick}/>`;
+  else if (p[0] === 'kazanim-kitapcik') page = html`<${KazanimKitapcik}/>`;
   else if (p[0] === 'paylasilan') page = html`<${Shared}/>`;
   else if (p[0] === 'yonetim' && me.user.super) page = html`<${Yonetim}/>`;
   else if (p[0] === 'sinav') page = html`<${ExamPage} id=${p[1]} tab=${p[2] || 'sonuc'} me=${me}/>`;
