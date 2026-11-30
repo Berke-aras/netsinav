@@ -1071,7 +1071,26 @@ function LineChart({ pts }) {
       <text x=${x(i)} y=${H - 6} text-anchor=${i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'} font-size="10" fill="var(--mute)">${p.l.slice(-16)}</text></g>`)}
   </svg>`;
 }
-function Karne({ data }) {
+// Yanlış/boş sorular, kazanım başlıkları altında sorunun kendisiyle (görsel yüklüyse)
+function SoruInceleme({ history, mediaUrl }) {
+  const list = history.filter(h => h.wrong.length);
+  const [i, setI] = useState(list.length - 1);
+  if (!list.length) return null;
+  const h = list[Math.min(i, list.length - 1)], groups = {};
+  for (const w of h.wrong) (groups[w.kaz || 'Kazanımı girilmemiş sorular'] ??= []).push(w);
+  const keys = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length || (a.startsWith('Kazanımı girilmemiş') ? 1 : 0) - (b.startsWith('Kazanımı girilmemiş') ? 1 : 0));
+  return html`<div class="card stack">
+    <div class="row"><h3 class="grow row" style="margin:0">${ic('target')} Yanlışlarını konu konu incele</h3>
+      ${list.length > 1 && html`<select style="max-width:280px" value=${i} onChange=${e => setI(+e.target.value)} aria-label="Deneme">${list.map((x, j) => html`<option value=${j}>${x.exam.name}</option>`)}</select>`}</div>
+    <p class="small mute" style="margin:0">${h.exam.name} · ${h.wrong.length} yanlış/boş soru, ${keys.length} konu${h.result.booklet === 'B' ? ' · Soru numaraları A kitapçığına göredir.' : ''}</p>
+    ${keys.map(k => html`<div class="kz-grp"><div class="kz-head"><b>${k}</b><span class="badge">${groups[k].length} soru</span></div>
+      <div class="kz-qs">${groups[k].map(w => html`<div class="kz-q">
+        <div class="row small"><b class="grow">${w.s} · ${w.n}. soru</b><span>Doğru: <b class="ok">${w.key}</b></span><span>Senin: <b class=${w.m.trim() ? 'bad' : 'mute'}>${w.m.trim() ? (w.m === '*' ? 'çift işaret' : w.m) : 'boş'}</b></span></div>
+        ${w.mid ? html`<img src=${mediaUrl(w.mid)} alt=${`${w.s} ${w.n}. soru`} loading="lazy"/>` : html`<div class="small mute">Bu sorunun görseli yüklenmemiş.</div>`}
+      </div>`)}</div></div>`)}
+  </div>`;
+}
+function Karne({ data, mediaUrl }) {
   const { student, history, org } = data;
   const last = history[history.length - 1];
   const byType = {};
@@ -1097,8 +1116,8 @@ function Karne({ data }) {
         <span class="mono" style="min-width:170px;text-align:right;white-space:nowrap">${fmt(last.result.sections[i].net)} ${d != null && d !== 0 ? html`<span class=${d > 0 ? 'ok' : 'bad'}>${d > 0 ? '▲' : '▼'}${fmt(Math.abs(d))}</span>` : ''} <span class="mute">/ ort ${fmt(last.sectionAvg[i])}</span></span></div>`; })}
       ${last.weak.length > 0 && html`<div class="card hint"><b class="row">${ic('target')} Önce bu konuları tekrar et</b><div class="chips">${last.weak.slice(0, 8).map(w => html`<span class="chip">${w.k}${w.n > 1 ? html` <b>×${w.n}</b>` : ''}</span>`)}</div>
         ${last.weak.length > 8 && html`<div class="small mute">ve ${last.weak.length - 8} konu daha</div>`}</div>`}
-      ${last.wrong.length > 0 && html`<details><summary>Yanlış / boş bıraktığın ${last.wrong.length} soru</summary><div class="small" style="columns:3;margin-top:8px">${last.wrong.map(w => html`<div>${w.s} ${w.n}: <b>${w.key}</b> (${w.m.trim() || 'boş'})</div>`)}</div></details>`}
     </div>`}
+    ${mediaUrl && html`<${SoruInceleme} history=${history} mediaUrl=${mediaUrl}/>`}
     ${Object.entries(byType).map(([t, hs]) => html`<div class="card stack"><h3 style="margin:0">${TEMPLATES[t]?.label || t} · ${hs.length} deneme</h3>
       <${LineChart} pts=${hs.map(h => ({ v: h.result.score, a: h.avgScore, l: h.exam.name }))}/>
       ${hs.length > 1 && html`<div class="small mute">Turuncu çizgi senin puanın, kesikli çizgi sınav ortalaması.</div>`}
@@ -1108,14 +1127,14 @@ function Karne({ data }) {
 }
 function PublicKarne({ token }) {
   const [d, , err] = useLoad(() => api('/public/karne/' + token), [token]);
-  return d ? html`<${Karne} data=${d}/>` : html`<div class="wrap"><${Loading} err=${err}/></div>`;
+  return d ? html`<${Karne} data=${d} mediaUrl=${mid => `${API}/api/public/karne/${token}/media/${mid}`}/>` : html`<div class="wrap"><${Loading} err=${err}/></div>`;
 }
 function StudentPage({ id }) {
   const [d, , err] = useLoad(() => api(`/students/${id}/history`), [id]);
   if (!d) return html`<div class="wrap"><${Loading} err=${err}/></div>`;
   const weak = d.history.at(-1)?.weak || [];
   return html`<div><div class="wrap noprint row" style="padding-bottom:0"><a href="#/ogrenciler">← Öğrenciler</a> · <a href=${'#/karne/' + d.student.token} target="_blank">Herkese açık karne linki</a>
-    ${weak.length > 0 && html`<span class="grow"></span><button onClick=${() => kitapcikAc(weak.map(w => w.k), d.student.name + ' — telafi kitapçığı')}>${ic('book')} Eksik konulardan kitapçık</button>`}</div><${Karne} data=${d}/></div>`;
+    ${weak.length > 0 && html`<span class="grow"></span><button onClick=${() => kitapcikAc(weak.map(w => w.k), d.student.name + ' — telafi kitapçığı')}>${ic('book')} Eksik konulardan kitapçık</button>`}</div><${Karne} data=${d} mediaUrl=${mid => withT('/api/media/' + mid)}/></div>`;
 }
 
 // ---------- kazanım kitapçığı (kurumun tüm soru görsellerinden) ----------

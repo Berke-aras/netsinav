@@ -282,3 +282,11 @@ h3.row, b.row, h2.row { gap: 8px; display: flex; align-items: center; }
 .doc p, .doc li { line-height: 1.6; } .doc table.kv { margin: 8px 0; } .doc table.kv td { white-space: normal; vertical-align: top; }
 .foot { text-align: center; margin: 40px 0 10px; }
 @media print { .doc { color: #111; } .doc a { color: #111; } }
+
+/* karnede konu konu yanlışlar */
+.kz-grp { border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.kz-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--accent2); }
+.kz-qs { display: grid; gap: 12px; padding: 12px; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); }
+.kz-q .row { flex-wrap: wrap; gap: 4px 12px; }
+.kz-q { display: grid; gap: 6px; } .kz-q img { width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
+@media print { .kz-grp { break-inside: avoid; } .kz-qs { grid-template-columns: 1fr 1fr; } }
