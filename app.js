@@ -501,8 +501,9 @@ function KeyEdit({ exam, onSaved }) {
     </div>
     <${KeyGrid} key=${book} exam=${exam} value=${key[book]} onChange=${v => setKey({ ...key, [book]: v })} alt=${alt[book]} onAlt=${a => setAlt({ ...alt, [book]: a })} altMode=${altMode}
       points=${perQ && book === 'A' ? qp : null} onPoints=${setQp}/>
-    <details class="card"><summary><b>Kazanımlar / konular</b> <span class="mute small">— öğrenciye "eksik konular" listesi ve kazanım analizi için</span></summary>
+    <details class="card"><summary><b>Kazanımlar / konular</b> <span class="mute small">— kazanım analizi, karnede konu konu yanlış inceleme ve kazanım kitapçığı için</span></summary>
       <p class="small mute">A kitapçığı sırasıyla her satıra bir sorunun konusu. Önceki sınavlarınızdaki kazanımlar yazarken önerilir; Excel'den sütun kopyalayıp yapıştırabilirsiniz.</p>
+      <div class="card hint small" style="margin-bottom:10px">Girdiğiniz kazanımlar üç yerde kullanılır: <b>sonuçlardaki kazanım analizi</b>, <b>öğrenci karnesinde yanlışların konu konu gösterimi</b> ve <b><a href="#/kazanim-kitapcik">kazanım kitapçığı</a></b>. Kitapçıkta ve karnede soru resminin görünmesi için ayrıca <a href=${`#/sinav/${exam.id}/sorular`}>Sorular</a> sekmesinden görsel yükleyin. Aynı konuyu farklı sınavlarda <b>aynı adla</b> yazın (önerilen listeden seçmek en kolayı); kitapçık soruları ada göre birleştirir.</div>
       <datalist id="kazlib">${(lib || []).map(k => html`<option value=${k}/>`)}</datalist>
       ${exam.sections.map((s, i) => html`<div class="stack" style="gap:6px"><label>${s.name} <span class="mute">(${kaz[i].split('\n').filter(Boolean).length}/${s.count} satır)</span><textarea rows="5" value=${kaz[i]} onInput=${x => setKaz(kaz.map((y, j) => j === i ? x.target.value : y))} placeholder=${'Çarpanlar ve Katlar\nÜslü İfadeler\n…'}></textarea></label>
         <div class="row"><input list="kazlib" placeholder="Kütüphaneden ekle…" style="max-width:300px" onChange=${x => { const v = x.target.value.trim(); if (v) { addKaz(i, v); x.target.value = ''; } }}/>
@@ -732,7 +733,18 @@ function Questions({ exam }) {
   const del = async m => { await api(`/exams/${exam.id}/media/${m.id}`, undefined, 'DELETE'); reload(); };
   let qi = 0;
   return html`<div class="stack">
-    <div class="card hint small">Online sınavda öğrenciler soruları ekranda görür. İki yol var: <b>her soru için ayrı görsel</b> (soru karıştırma bununla çalışır) ya da <b>tüm kitapçığın PDF'i</b>. Görsellerden yazdırılabilir kitapçık da hazırlayabilirsiniz.</div>
+    <div class="card hint stack" style="gap:8px">
+      <b class="row">${ic('image')} Soru görselleri nerede kullanılır?</b>
+      <ul class="small" style="margin:0;padding-left:18px">
+        <li><b>Online sınav:</b> öğrenciler soruları ekranda görür (soru karıştırma tek tek görsellerle çalışır).</li>
+        <li><b>Öğrenci karnesi:</b> yanlış yaptığı sorular, kazanım başlıkları altında sorunun kendisiyle görünür.</li>
+        <li><b><a href="#/kazanim-kitapcik">Kazanım kitapçığı</a>:</b> tüm sınavlardaki aynı kazanımın soruları tek kitapçıkta toplanır.</li>
+      </ul>
+      <div class="small">Karne ve kazanım kitapçığı için her sorunun <b>hem görseli hem kazanımı</b> olmalı. Kazanımları <a href=${`#/sinav/${exam.id}/anahtar`}>Cevap anahtarı</a> sekmesinin altından girin. Tüm kitapçığı tek PDF olarak yüklediyseniz “PDF'ten soru kırp” ile soruları ayırın; tek PDF yalnızca online sınavda gösterilir.</div>
+      ${media && (() => { const img = new Set(media.filter(m => m.q >= 0).map(m => m.q)), kz = (exam.kaz || []).map(x => !!String(x || '').trim()), both = [...img].filter(q => kz[q]).length, kzN = kz.filter(Boolean).length;
+        return html`<div class="row small"><span>Görsel: <b>${img.size}/${T}</b></span><span>Kazanım: <b>${kzN}/${T}</b></span>
+          <span class=${both === T ? 'ok' : 'warn'}>Karne ve kitapçığa hazır: <b>${both}/${T}</b></span><div style="flex:1;min-width:120px"><${Bar} v=${both} max=${T || 1}/></div></div>`; })()}
+    </div>
     <div class="row">
       <label class="btn accent">${ic('image')} Soru görselleri yükle<input type="file" accept="image/*" multiple hidden onChange=${up}/></label>
       <label class="small">başlangıç sorusu <input type="number" min="1" max=${T} value=${start} onInput=${e => setStart(Math.max(1, Math.min(T, +e.target.value)))} style="width:80px;display:inline-block"/></label>
@@ -1071,26 +1083,36 @@ function LineChart({ pts }) {
       <text x=${x(i)} y=${H - 6} text-anchor=${i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'} font-size="10" fill="var(--mute)">${p.l.slice(-16)}</text></g>`)}
   </svg>`;
 }
-// Yanlış/boş sorular, kazanım başlıkları altında sorunun kendisiyle (görsel yüklüyse)
-function SoruInceleme({ history, mediaUrl }) {
+// Yanlış/boş sorular, kazanım başlıkları altında sorunun kendisiyle (görsel yüklüyse); en zayıf konu en üstte
+const NOKAZ = 'Kazanımı girilmemiş sorular';
+function SoruInceleme({ history, mediaUrl, onKitapcik }) {
   const list = history.filter(h => h.wrong.length);
   const [i, setI] = useState(list.length - 1);
   if (!list.length) return null;
   const h = list[Math.min(i, list.length - 1)], groups = {};
-  for (const w of h.wrong) (groups[w.kaz || 'Kazanımı girilmemiş sorular'] ??= []).push(w);
-  const keys = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length || (a.startsWith('Kazanımı girilmemiş') ? 1 : 0) - (b.startsWith('Kazanımı girilmemiş') ? 1 : 0));
+  for (const w of h.wrong) (groups[w.kaz || NOKAZ] ??= []).push(w);
+  const st = new Map((h.kazStat || []).map(x => [x.k, x]));
+  const ratio = k => { const x = st.get(k); return x ? x.d / x.n : 1; };
+  const keys = Object.keys(groups).sort((a, b) => (a === NOKAZ) - (b === NOKAZ) || ratio(a) - ratio(b) || groups[b].length - groups[a].length);
+  const pc = x => `%${Math.round(x * 100)}`;
   return html`<div class="card stack">
     <div class="row"><h3 class="grow row" style="margin:0">${ic('target')} Yanlışlarını konu konu incele</h3>
       ${list.length > 1 && html`<select style="max-width:280px" value=${i} onChange=${e => setI(+e.target.value)} aria-label="Deneme">${list.map((x, j) => html`<option value=${j}>${x.exam.name}</option>`)}</select>`}</div>
-    <p class="small mute" style="margin:0">${h.exam.name} · ${h.wrong.length} yanlış/boş soru, ${keys.length} konu${h.result.booklet === 'B' ? ' · Soru numaraları A kitapçığına göredir.' : ''}</p>
-    ${keys.map(k => html`<div class="kz-grp"><div class="kz-head"><b>${k}</b><span class="badge">${groups[k].length} soru</span></div>
+    <p class="small mute" style="margin:0">${h.exam.name} · ${h.wrong.length} yanlış/boş soru, ${keys.length} konu. En çok zorlandığın konu en üstte.${h.result.booklet === 'B' ? ' Soru numaraları A kitapçığına göredir.' : ''}</p>
+    ${keys.map(k => { const x = st.get(k); return html`<div class="kz-grp"><div class="kz-head">
+        <div class="grow"><b>${k}</b>${x && html`<div class="small">${x.n} sorudan <b>${x.d}</b> doğru (${pc(x.d / x.n)}) · sınıf ortalaması ${pc(x.p)}
+          ${x.d / x.n < x.p - 0.1 ? html` · <span class="bad">ortalamanın altında</span>` : x.d / x.n > x.p + 0.1 ? html` · <span class="ok">ortalamanın üstünde</span>` : ''}</div>`}</div>
+        <span class="badge">${groups[k].length} soru</span>
+        ${onKitapcik && k !== NOKAZ && html`<button class="small-btn noprint" onClick=${() => onKitapcik(k)}>${ic('book', 14)} Bu konudan kitapçık</button>`}</div>
+      ${x && html`<div class="kz-bar"><${Bar} v=${x.d} max=${x.n} color=${x.d / x.n < 0.5 ? 'var(--bad)' : x.d / x.n < 0.7 ? 'var(--warn)' : 'var(--ok)'}/></div>`}
       <div class="kz-qs">${groups[k].map(w => html`<div class="kz-q">
         <div class="row small"><b class="grow">${w.s} · ${w.n}. soru</b><span>Doğru: <b class="ok">${w.key}</b></span><span>Senin: <b class=${w.m.trim() ? 'bad' : 'mute'}>${w.m.trim() ? (w.m === '*' ? 'çift işaret' : w.m) : 'boş'}</b></span></div>
         ${w.mid ? html`<img src=${mediaUrl(w.mid)} alt=${`${w.s} ${w.n}. soru`} loading="lazy"/>` : html`<div class="small mute">Bu sorunun görseli yüklenmemiş.</div>`}
-      </div>`)}</div></div>`)}
+        ${w.p != null && html`<div class="small mute">Sınıfın ${pc(w.p)}'i doğru yaptı${w.p < 0.35 ? ' — zor bir soruydu' : w.p > 0.75 ? ' — çoğu kişi doğru yaptı, tekrar etmeye değer' : ''}.</div>`}
+      </div>`)}</div></div>`; })}
   </div>`;
 }
-function Karne({ data, mediaUrl }) {
+function Karne({ data, mediaUrl, onKitapcik }) {
   const { student, history, org } = data;
   const last = history[history.length - 1];
   const byType = {};
@@ -1117,7 +1139,7 @@ function Karne({ data, mediaUrl }) {
       ${last.weak.length > 0 && html`<div class="card hint"><b class="row">${ic('target')} Önce bu konuları tekrar et</b><div class="chips">${last.weak.slice(0, 8).map(w => html`<span class="chip">${w.k}${w.n > 1 ? html` <b>×${w.n}</b>` : ''}</span>`)}</div>
         ${last.weak.length > 8 && html`<div class="small mute">ve ${last.weak.length - 8} konu daha</div>`}</div>`}
     </div>`}
-    ${mediaUrl && html`<${SoruInceleme} history=${history} mediaUrl=${mediaUrl}/>`}
+    ${mediaUrl && html`<${SoruInceleme} history=${history} mediaUrl=${mediaUrl} onKitapcik=${onKitapcik}/>`}
     ${Object.entries(byType).map(([t, hs]) => html`<div class="card stack"><h3 style="margin:0">${TEMPLATES[t]?.label || t} · ${hs.length} deneme</h3>
       <${LineChart} pts=${hs.map(h => ({ v: h.result.score, a: h.avgScore, l: h.exam.name }))}/>
       ${hs.length > 1 && html`<div class="small mute">Turuncu çizgi senin puanın, kesikli çizgi sınav ortalaması.</div>`}
@@ -1134,7 +1156,7 @@ function StudentPage({ id }) {
   if (!d) return html`<div class="wrap"><${Loading} err=${err}/></div>`;
   const weak = d.history.at(-1)?.weak || [];
   return html`<div><div class="wrap noprint row" style="padding-bottom:0"><a href="#/ogrenciler">← Öğrenciler</a> · <a href=${'#/karne/' + d.student.token} target="_blank">Herkese açık karne linki</a>
-    ${weak.length > 0 && html`<span class="grow"></span><button onClick=${() => kitapcikAc(weak.map(w => w.k), d.student.name + ' — telafi kitapçığı')}>${ic('book')} Eksik konulardan kitapçık</button>`}</div><${Karne} data=${d} mediaUrl=${mid => withT('/api/media/' + mid)}/></div>`;
+    ${weak.length > 0 && html`<span class="grow"></span><button onClick=${() => kitapcikAc(weak.map(w => w.k), d.student.name + ' — telafi kitapçığı')}>${ic('book')} Eksik konulardan kitapçık</button>`}</div><${Karne} data=${d} mediaUrl=${mid => withT('/api/media/' + mid)} onKitapcik=${k => kitapcikAc([k], `${d.student.name} — ${k}`)}/></div>`;
 }
 
 // ---------- kazanım kitapçığı (kurumun tüm soru görsellerinden) ----------
@@ -1142,41 +1164,55 @@ const KK = 'ns-kk';
 const kkGet = () => { try { return JSON.parse(sessionStorage.getItem(KK)) || {}; } catch { return {}; } };
 const kkSet = v => { try { sessionStorage.setItem(KK, JSON.stringify(v)); } catch {} };
 const kNorm = s => String(s || '').trim().toLocaleLowerCase('tr');
-function kitapcikAc(sec, title = '') { kkSet({ ...kkGet(), sec, title }); go('/kazanim-kitapcik'); }
+function kitapcikAc(sec, title = '') { kkSet({ ...kkGet(), sec, title, zorluk: 'hepsi' }); go('/kazanim-kitapcik'); } // kısayoldan gelince eski filtre kalmasın
 const KK_EMPTY = 'Bu kazanım için henüz soru görseli yok. Sınavın Sorular sekmesinden görsel yükleyin ve Cevap anahtarı sekmesinden kazanımları girin.';
 const kkTitle = s => s.title || (s.sec?.length === 1 ? s.sec[0] : 'Konu tarama kitapçığı');
+const ZORLUK = { hepsi: 'Tüm sorular', orta: 'Başarısı %70 altı olanlar', zor: 'Zor sorular (başarı %50 altı)' };
+const SIRA = { kazanim: 'Kazanım sırasıyla', karisik: 'Karışık', kolay: 'Kolaydan zora', zor: 'Zordan kolaya' };
+const kkCount = (k, z) => z === 'zor' ? k.zor : z === 'orta' ? k.orta : k.adet;
 function KazanimKitapcik() {
   const [pool, , err] = useLoad(() => api('/kazanim/havuz'));
-  const [s, setS] = useState(() => ({ cols: 2, per: 0, shuffle: false, max: 0, key: true, ...kkGet(), sec: kkGet().sec || [] }));
+  const [s, setS] = useState(() => { const g = kkGet(); return { cols: 2, per: 0, max: 0, key: true, zorluk: 'hepsi', ...g, sira: g.sira || (g.shuffle ? 'karisik' : 'kazanim'), sec: g.sec || [] }; });
   const [qs, setQ] = useState('');
   if (!pool) return html`<div class="wrap"><${Loading} err=${err}/></div>`;
   const byN = new Map(pool.kazanimlar.map(k => [kNorm(k.kazanim), k]));
   const secN = new Set(s.sec.map(kNorm)), missing = s.sec.filter(k => !byN.has(kNorm(k)));
-  const total = pool.kazanimlar.filter(k => secN.has(kNorm(k.kazanim))).reduce((a, k) => a + k.adet, 0);
+  const total = pool.kazanimlar.filter(k => secN.has(kNorm(k.kazanim))).reduce((a, k) => a + kkCount(k, s.zorluk), 0);
   const toggle = k => setS({ ...s, sec: secN.has(kNorm(k)) ? s.sec.filter(x => kNorm(x) !== kNorm(k)) : [...s.sec, k] });
   const list = pool.kazanimlar.filter(k => !qs || norm(k.kazanim).includes(norm(qs)));
   const build = () => { kkSet({ ...s, sec: s.sec.filter(k => byN.has(kNorm(k))), seed: Date.now() }); go('/kazanim-kitapcik/yazdir'); };
   return html`<div class="wrap stack" style="max-width:900px">
     <div class="row"><a href="#/sinavlar">← Sınavlar</a></div>
-    <div><h1 style="margin:0">Kazanım kitapçığı</h1><p class="mute" style="margin:4px 0 0">Kurumunuzdaki tüm sınavların soru görselleri kazanımlarına göre toplanır. Konu seçin, tek tıkla deneme kitapçığı ve cevap anahtarı hazırlansın.</p></div>
-    ${pool.gorselsiz > 0 && html`<div class="card hint small row">${ic('alert')} Kazanımı girilmiş ${pool.gorselsiz} sorunun görseli yok; bu sorular kitapçığa eklenemez.</div>`}
+    <div><h1 style="margin:0">Kazanım kitapçığı</h1><p class="mute" style="margin:4px 0 0">Kurumunuzdaki tüm sınavların soru görselleri kazanımlarına göre toplanır. Konu seçin; tek tıkla deneme kitapçığı ve cevap anahtarı hazırlansın, isterseniz online sınav olarak öğrencilere verin.</p></div>
+    <details class="card hint" open=${!pool.kazanimlar.length}><summary><b>Nasıl çalışır?</b></summary>
+      <ol class="small" style="margin:8px 0 0;padding-left:18px;display:grid;gap:4px">
+        <li>Sınavın <b>Sorular</b> sekmesinden soru görsellerini yükleyin (PDF kitapçığınız varsa “PDF'ten soru kırp” ile soruları ayırın).</li>
+        <li><b>Cevap anahtarı</b> sekmesinin altındaki <b>Kazanımlar</b> bölümünden her sorunun kazanımını girin. Aynı konuyu farklı sınavlarda aynı adla yazın; LGS sınavlarında MEB listesinden seçebilirsiniz.</li>
+        <li>Buradan konuları seçip kitapçığı oluşturun. Sınavlar okutuldukça her sorunun gerçek başarı oranı hesaplanır; “zor sorular” filtresi buna göre çalışır.</li>
+        <li>Kitapçığı yazdırabilir ya da <b>online sınav</b> olarak verip sonuçları otomatik alabilirsiniz.</li>
+      </ol>
+      <p class="small mute" style="margin:8px 0 0">Kopyalanan veya paylaşılan sınavlarda tekrar eden aynı soru görseli kitapçığa bir kez girer.</p></details>
+    ${pool.gorselsiz > 0 && html`<div class="card hint small row">${ic('alert')} Kazanımı girilmiş ${pool.gorselsiz} sorunun görseli yok; bu sorular kitapçığa eklenemez. Sınavların Sorular sekmesinden görsel yükleyebilirsiniz.</div>`}
     ${!pool.kazanimlar.length ? html`<${Empty} icon=${ic('book', 40)} title="Henüz görselli soru yok" text=${KK_EMPTY}><a class="btn" href="#/sinavlar">Sınavlara git</a></${Empty}>` : html`
     ${missing.length > 0 && html`<div class="card hint small"><b>${missing.join(', ')}</b> — ${KK_EMPTY}</div>`}
     <div class="card stack">
-      <div class="row"><input class="grow" type="search" placeholder="Kazanım ara…" value=${qs} onInput=${e => setQ(e.target.value)}/>
-        <button class="link small" onClick=${() => setS({ ...s, sec: [...new Set([...s.sec, ...list.map(k => k.kazanim)])] })}>Listelenenleri seç</button>
+      <div class="row"><input class="grow" type="search" placeholder="Kazanım ara…" value=${qs} onInput=${e => setQ(e.target.value)} aria-label="Kazanım ara"/>
+        <select value=${s.zorluk} onChange=${e => setS({ ...s, zorluk: e.target.value })} style="max-width:260px" aria-label="Zorluk">${Object.entries(ZORLUK).map(([k, t]) => html`<option value=${k}>${t}</option>`)}</select>
+        <button class="link small" onClick=${() => setS({ ...s, sec: [...new Set([...s.sec, ...list.filter(k => kkCount(k, s.zorluk)).map(k => k.kazanim)])] })}>Listelenenleri seç</button>
         <button class="link small" onClick=${() => setS({ ...s, sec: [] })}>Temizle</button></div>
-      <div style="max-height:50vh;overflow:auto">${list.map(k => html`<label class="chk" style="margin:6px 0"><input type="checkbox" checked=${secN.has(kNorm(k.kazanim))} onChange=${() => toggle(k.kazanim)}/><span class="grow">${k.kazanim}</span><span class="small mute">${k.adet} soru${k.sinavlar > 1 ? ' · ' + k.sinavlar + ' sınav' : ''}</span></label>`)}
+      <div style="max-height:50vh;overflow:auto">${list.map(k => { const c = kkCount(k, s.zorluk); return html`<label class=${cls('chk', !c && 'mute')} style="margin:6px 0"><input type="checkbox" disabled=${!c && !secN.has(kNorm(k.kazanim))} checked=${secN.has(kNorm(k.kazanim))} onChange=${() => toggle(k.kazanim)}/><span class="grow">${k.kazanim}</span>
+        <span class="small mute">${c} soru${s.zorluk !== 'hepsi' ? ` / ${k.adet}` : ''}${k.sinavlar > 1 ? ' · ' + k.sinavlar + ' sınav' : ''}</span></label>`; })}
         ${!list.length && html`<p class="mute small">Aramaya uyan kazanım yok.</p>`}</div>
       <b>${s.sec.length - missing.length} kazanım · ${total} soru seçili</b>
+      ${s.zorluk !== 'hepsi' && html`<p class="small mute" style="margin:0">Başarı oranı yalnızca okutulmuş sınavlar için bilinir; henüz okutulmamış sınavların soruları bu filtreye girmez.</p>`}
     </div>
     <div class="card stack">
       <div class="fields"><label>Kitapçık başlığı<input value=${s.title || ''} placeholder=${kkTitle({ sec: s.sec })} onInput=${e => setS({ ...s, title: e.target.value })}/></label>
+        <label>Soru sırası<select value=${s.sira} onChange=${e => setS({ ...s, sira: e.target.value })}>${Object.entries(SIRA).map(([k, t]) => html`<option value=${k}>${t}</option>`)}</select></label>
         <label>Sütun<select value=${s.cols} onChange=${e => setS({ ...s, cols: +e.target.value })}><option value="1">Tek sütun</option><option value="2">İki sütun</option><option value="3">Üç sütun</option></select></label>
         <label>Sayfa başına soru<select value=${s.per} onChange=${e => setS({ ...s, per: +e.target.value })}><option value="0">Otomatik (sığdığı kadar)</option>${[2, 4, 6, 8, 10, 12, 16, 20].map(n => html`<option value=${n}>${n} soru</option>`)}</select></label>
         <label>En fazla soru<input type="number" min="0" placeholder="Sınırsız" value=${s.max || ''} onInput=${e => setS({ ...s, max: Math.max(0, +e.target.value | 0) })}/></label></div>
-      <div class="row"><label class="chk"><input type="checkbox" checked=${s.shuffle} onChange=${e => setS({ ...s, shuffle: e.target.checked })}/> Soruları karıştır</label>
-        <label class="chk"><input type="checkbox" checked=${s.key} onChange=${e => setS({ ...s, key: e.target.checked })}/> Sona cevap anahtarı ekle</label>
+      <div class="row"><label class="chk"><input type="checkbox" checked=${s.key} onChange=${e => setS({ ...s, key: e.target.checked })}/> Sona cevap anahtarı ekle</label>
         <span class="grow"></span><button class="primary" disabled=${!total} onClick=${build}>${ic('printer')} Kitapçığı oluştur</button></div>
     </div>`}
   </div>`;
@@ -1184,15 +1220,27 @@ function KazanimKitapcik() {
 function KazanimPrint({ org }) {
   const s = kkGet();
   const [qs, , err] = useLoad(() => s.sec?.length ? api('/kazanim/sorular', { kazanimlar: s.sec }) : Promise.resolve([]));
-  const bar = html`<div class="top noprint"><a href="#/kazanim-kitapcik">← Geri</a><span class="grow">Kazanım kitapçığı <span class="small mute">· PDF için yazdırma penceresinde “PDF olarak kaydet”i seçin. Ölçek %100 olmalı.</span></span><button class="primary" onClick=${() => print()}>${ic('printer')} Yazdır / PDF</button></div>`;
+  const [give, setGive] = useState(null);
   if (!qs) return html`<div class="wrap"><${Loading} err=${err}/></div>`;
-  if (!qs.length) return html`<div>${bar}<div class="wrap"><${Empty} icon=${ic('book', 40)} title="Soru bulunamadı" text=${KK_EMPTY}><a class="btn" href="#/kazanim-kitapcik">Kazanım seç</a></${Empty}></div></div>`;
-  // Seçim sırasına göre kazanım grupları; karıştırma grup içinde, sınır gruplar arasında eşit dağıtılır
+  // Zorluk filtresi → seçim sırasına göre kazanım grupları → sıralama → sınır (gruplar arasında eşit dağıtılır)
+  const zf = s.zorluk === 'zor' ? 0.5 : s.zorluk === 'orta' ? 0.7 : null, sira = s.sira || (s.shuffle ? 'karisik' : 'kazanim');
   const rnd = seeded(s.seed || 1);
-  const groups = s.sec.map(k => qs.filter(x => kNorm(x.kazanim) === kNorm(k))).filter(g => g.length);
-  if (s.shuffle) for (const g of groups) for (let i = g.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [g[i], g[j]] = [g[j], g[i]]; }
+  const groups = s.sec.map(k => qs.filter(x => kNorm(x.kazanim) === kNorm(k) && (zf == null || (x.p != null && x.p < zf)))).filter(g => g.length);
+  for (const g of groups) {
+    if (sira === 'karisik') for (let i = g.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [g[i], g[j]] = [g[j], g[i]]; }
+    if (sira === 'kolay' || sira === 'zor') g.sort((a, b) => ((b.p ?? 0.5) - (a.p ?? 0.5)) * (sira === 'kolay' ? 1 : -1));
+  }
   if (s.max > 0) { const take = groups.map(() => 0); for (let n = 0, gi = 0; n < s.max && take.some((t, i) => t < groups[i].length); gi = (gi + 1) % groups.length) if (take[gi] < groups[gi].length) { take[gi]++; n++; } groups.forEach((g, i) => g.splice(take[i])); }
   const items = groups.flat().map((x, i) => ({ ...x, n: i + 1 }));
+  const create = async e => {
+    e.preventDefault();
+    try { const r = await api('/kazanim/sinav', { media_ids: items.map(x => x.media_id), title: give.title, online: give.online, duration: give.duration });
+      toast(give.online ? 'Online sınav oluşturuldu; kodu öğrencilerle paylaşın' : 'Sınav oluşturuldu'); go(`/sinav/${r.id}/ayar`); } catch (x) { toast(x, 1); }
+  };
+  const bar = html`<div class="top noprint"><a href="#/kazanim-kitapcik">← Geri</a><span class="grow">Kazanım kitapçığı · ${items.length} soru <span class="small mute">· PDF için yazdırma penceresinde “PDF olarak kaydet”i seçin. Ölçek %100 olmalı.</span></span>
+    ${items.length > 0 && html`<button onClick=${() => setGive({ title: kkTitle(s), online: true, duration: Math.max(10, Math.round(items.length * 1.5)) })}>${ic('monitor')} Online sınav olarak ver</button>`}
+    <button class="primary" onClick=${() => print()}>${ic('printer')} Yazdır / PDF</button></div>`;
+  if (!items.length) return html`<div>${bar}<div class="wrap"><${Empty} icon=${ic('book', 40)} title="Soru bulunamadı" text=${zf != null ? 'Seçilen zorlukta soru yok. Zorluk filtresini “Tüm sorular” yapmayı deneyin.' : KK_EMPTY}><a class="btn" href="#/kazanim-kitapcik">Kazanım seç</a></${Empty}></div></div>`;
   const pages = s.per > 0 ? Array.from({ length: Math.ceil(items.length / s.per) }, (_, i) => items.slice(i * s.per, (i + 1) * s.per)) : [items];
   const head = html`<div class="bk-head">${org?.logo && html`<img src=${org.logo} alt=""/>`}<div class="grow"><b class="bk-title">${kkTitle(s)}</b><div class="small">${org?.name} · ${items.length} soru</div></div></div>`;
   return html`<div>${bar}<div class="wrap">
@@ -1200,8 +1248,16 @@ function KazanimPrint({ org }) {
       <div class="bk-cols" style=${{ columnCount: s.cols || 2 }}>${list.map((it, j) => html`${(j === 0 ? (pi === 0 || kNorm(it.kazanim) !== kNorm(pages[pi - 1].at(-1).kazanim)) : kNorm(list[j - 1].kazanim) !== kNorm(it.kazanim)) && html`<h3 class="bk-sec">${it.kazanim}</h3>`}
         <div class="bk-q"><b>${it.n}.</b><img src=${withT('/api/media/' + it.media_id)} alt=""/></div>`)}</div></div>`)}
     ${s.key !== false && html`<div class="page booklet">${head}<h3 class="bk-sec">Cevap anahtarı</h3>
-      <div class="bk-key-grid" style="grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px 10px">${items.map(it => html`<span>${it.n}. <b>${it.key === 'X' ? 'İptal' : it.key ? [it.key, ...it.alt].join('/') : '—'}</b><br/><span class="small" style="color:#666">${it.sinav} · ${it.ders} ${it.no}</span></span>`)}</div></div>`}
-  </div></div>`;
+      <div class="bk-key-grid" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px 10px">${items.map(it => html`<span>${it.n}. <b>${it.key === 'X' ? 'İptal' : it.key ? [it.key, ...it.alt].join('/') : '—'}</b><br/><span class="small" style="color:#666">${it.sinav} · ${it.ders} ${it.no}${it.p != null ? ` · başarı %${Math.round(it.p * 100)}` : ''}</span></span>`)}</div></div>`}
+  </div>
+  ${give && html`<${Modal} title="Online sınav olarak ver" onClose=${() => setGive(null)}><form class="stack" onSubmit=${create}>
+    <p class="small mute" style="margin:0">Bu ${items.length} soruyla yeni bir sınav oluşturulur: cevap anahtarı, kazanımlar ve soru görselleri hazır gelir. Öğrenciler sınav koduyla çözer; sonuçlar, kazanım analizi ve karneler otomatik oluşur. İsterseniz optik formunu yazdırıp kâğıt üzerinde de uygulayabilirsiniz.</p>
+    <label>Sınav adı<input value=${give.title} onInput=${e => setGive({ ...give, title: e.target.value })} required/></label>
+    <label class="chk"><input type="checkbox" checked=${give.online} onChange=${e => setGive({ ...give, online: e.target.checked })}/> Online sınavı hemen aç</label>
+    ${give.online && html`<label style="max-width:240px">Süre (dakika, 0 = sınırsız)<input type="number" min="0" value=${give.duration} onInput=${e => setGive({ ...give, duration: +e.target.value })}/></label>`}
+    <p class="small mute" style="margin:0">Puan 100 üzerinden hesaplanır, yanlışlar doğruyu götürmez; sınav ayarlarından değiştirebilirsiniz.</p>
+    <div class="row end"><button class="primary">Sınavı oluştur</button></div></form></${Modal}>`}
+  </div>`;
 }
 
 // ---------- online sınav (öğrenci) ----------
