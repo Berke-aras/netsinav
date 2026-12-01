@@ -291,3 +291,9 @@ h3.row, b.row, h2.row { gap: 8px; display: flex; align-items: center; }
 .kz-q { display: grid; gap: 6px; } .kz-q img { width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
 @media print { .kz-grp { break-inside: avoid; } .kz-qs { grid-template-columns: 1fr 1fr; } }
 .kz-head { flex-wrap: wrap; } .kz-bar { padding: 8px 12px 0; }
+.pay-box { border: 1px solid var(--line); border-radius: 10px; padding: 2px 14px; }
+.pay-line { display: flex; align-items: center; gap: 12px; padding: 9px 0; flex-wrap: wrap; }
+.pay-line + .pay-line { border-top: 1px solid var(--line); }
+.pay-line > .mute { width: 170px; flex: none; }
+.pay-line > b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .pay-line > .mute { width: 100%; } }

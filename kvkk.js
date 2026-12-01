@@ -82,3 +82,26 @@ export function Sozlesme() {
     <p class="mute small">Taraflar: Veri Sorumlusu — kurum hesabını açan kurum (onay tarihi ve kurum bilgileri sistemde kayıtlıdır). Veri İşleyen — ${OPERATOR.name}, ${OPERATOR.address}, ${OPERATOR.email}.</p>
   </div>`;
 }
+
+export function OnBilgi() {
+  const pct = Math.round((OPERATOR.stopaj || 0.17) * 100);
+  return html`<div class="doc">
+    <h1>Ön Bilgilendirme Formu ve Lisans Koşulları</h1>
+    <p class="mute small">Son güncelleme: 01.12.2026</p>
+    <p>Bu form, 6502 sayılı Tüketicinin Korunması Hakkında Kanun ve Mesafeli Sözleşmeler Yönetmeliği uyarınca sözleşme kurulmadan önce bilgilendirme amacıyla sunulur.</p>
+    <h2>1. Satıcı</h2>
+    <p>${OPERATOR.name}<br/>Adres: ${OPERATOR.address}<br/>Telefon: ${OPERATOR.contact || '[telefon]'}<br/>E-posta: ${OPERATOR.email}</p>
+    <h2>2. Ürün</h2>
+    <p>NetSınav deneme sınavı ve optik okuma bilgisayar programının, bir kurum (ve satın alınan şube sayısı) adına 1 yıllık kullanım lisansı: sınırsız optik okuma, sınırsız öğretmen hesabı ve tüm özellikler. Program internet tarayıcısında çalışır; internet bağlantısı gerekir.</p>
+    <h2>3. Fiyat</h2>
+    <p>Yıllık lisans: şube başına ${OPERATOR.price || 800} TL (tüm vergiler dahil). Ek ücret yoktur. Bedel, satıcının kendi yazdığı bilgisayar programının lisans bedeli olduğundan Gelir Vergisi Kanunu md. 18 kapsamındadır ve fatura düzenlenmez. Kurumlar ödemeyi gider pusulasıyla yapar ve %${pct} gelir vergisi stopajını keser.</p>
+    <h2>4. Ödeme ve teslim</h2>
+    <p>Ödeme, satın alma ekranında gösterilen banka hesabına havale veya EFT ile, açıklamaya sipariş kodu yazılarak yapılır. Ödeme satıcının hesabına geçtiği gün (en geç 2 iş günü içinde) lisans kurum hesabına tanımlanır; süre o andan başlar, mevcut lisans varsa üzerine eklenir.</p>
+    <h2>5. Lisans koşulları</h2>
+    <p>Lisans devredilemez, kiralanamaz ve başka kurumlarla paylaşılamaz. Yazılım üzerindeki tüm haklar satıcıya aittir. Kopyalama, tersine mühendislik ve lisans kısıtlarını aşmaya yönelik girişimler yasaktır; bu durumda lisans iade yapılmaksızın sona erdirilebilir. Satıcı hizmetin kesintisiz olacağını taahhüt etmez; planlı bakımlar önceden duyurulur. Kişisel verilerin işlenmesi Veri İşleme Sözleşmesi'ne tabidir.</p>
+    <h2>6. Cayma hakkı</h2>
+    <p>Lisans, onayınızla hemen kullanıma açılan dijital içeriktir. Mesafeli Sözleşmeler Yönetmeliği md. 15/1-(ğ) gereğince lisans tanımlandıktan sonra cayma hakkı kullanılamaz. Lisans tanımlanmadan önce siparişinizi iptal ederseniz ödediğiniz tutar 14 gün içinde aynı hesaba iade edilir.</p>
+    <h2>7. Şikâyet ve itiraz</h2>
+    <p>Şikâyetlerinizi yukarıdaki iletişim bilgilerinden iletebilirsiniz. Uyuşmazlıklarda, Ticaret Bakanlığınca ilan edilen parasal sınırlar içinde tüketici hakem heyetlerine, bu sınırları aşan durumlarda tüketici mahkemelerine başvurabilirsiniz.</p>
+  </div>`;
+}

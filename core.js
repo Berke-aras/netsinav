@@ -41,16 +41,14 @@ export const TEMPLATES = {
 export const OPTS = 'ABCDE';
 
 // Satış açık mı? false iken fiyatlar gizlenir ve hiçbir sınır uygulanmaz (deneme/tanıtım dönemi).
-export const SHOW_PRICES = false;
+export const SHOW_PRICES = true;
 
-// Paketler (fiyatlar TL, KDV dahil; buradan değiştirilir). "okuma" = kamera/fotoğrafla optik okuma.
+// Paketler (fiyatlar TL, tüm vergiler dahil; buradan değiştirilir). "okuma" = kamera/fotoğrafla optik okuma.
 export const PLANS = {
   free: { name: 'Ücretsiz', price: 0, scans: 100, users: 1, branches: false,
     items: ['Ayda 100 optik okuma', 'Tüm sınav türleri, resmi puan', 'Analiz, karne, online sınav', '1 öğretmen'] },
-  ogretmen: { name: 'Öğretmen', price: 79, period: 'yıl', scans: Infinity, users: 1, branches: false,
-    items: ['Sınırsız optik okuma', 'Tüm özellikler', 'Bireysel öğretmen için', '1 öğretmen'] },
-  okul: { name: 'Okul / Dershane', price: 349, period: 'yıl · şube başına', scans: Infinity, users: Infinity, branches: true,
-    items: ['Sınırsız optik okuma', 'Sınırsız öğretmen', 'Şubeler ve kurum geneli rapor', 'Öncelikli destek'] },
+  okul: { name: 'Yıllık lisans', price: 800, period: 'yıl', scans: Infinity, users: Infinity, branches: true,
+    items: ['Sınırsız optik okuma', 'Sınırsız öğretmen', 'Tüm özellikler', 'Ek şube: şube başına 800 TL/yıl'] },
 };
 
 export function fromTemplate(key) {
