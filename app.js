@@ -12,28 +12,42 @@ import { grayFrom, readSheet, readFile } from './omr.js';
 // Arayüz GitHub Pages'ten açılınca istekler bu Mac'teki sunucunun sabit adresine gider
 // Arayüz GitHub Pages'ten açılınca sunucuya birden fazla yoldan ulaşılabilir (api.json): biri okul ağında
 // engelliyse (ör. MEB filtresi standart dışı portu ya da VPN alan adını kapatıyorsa) diğeri kullanılır.
-let API = '';
-async function pickApi() {
-  if (!location.hostname.endsWith('github.io')) return;
-  let list = ['https://brk-macbook-air.tail234264.ts.net:8443'];
-  try { const c = await (await fetch('api.json?' + Date.now(), { cache: 'no-store' })).json(); if (Array.isArray(c.api) && c.api.length) list = c.api; } catch {}
-  const probe = base => new Promise((ok, no) => {
-    const ctl = new AbortController(), t = setTimeout(() => { ctl.abort(); no(); }, 6000);
-    fetch(base + '/api/health', { signal: ctl.signal, cache: 'no-store' }).then(r => { clearTimeout(t); r.ok ? ok(base) : no(); }, () => { clearTimeout(t); no(); });
-  });
-  try { API = await Promise.any(list.map(probe)); } catch { API = list[0]; } // ilk yanıt veren kazanır
+let API = '', picking = null;
+// Adres listesi (api.json) + son çalışan adres paralel denenir, ilk yanıt veren kullanılır. force: bağlantı kopunca yeniden seç.
+function pickApi(force) {
+  if (!location.hostname.endsWith('github.io')) return Promise.resolve();
+  if (picking && !force) return picking;
+  picking = (async () => {
+    let list = ['https://brk-macbook-air.tail234264.ts.net:8443'];
+    try { const c = await (await fetch('api.json?' + Date.now(), { cache: 'no-store' })).json(); if (Array.isArray(c.api) && c.api.length) list = c.api; } catch {}
+    let last = ''; try { last = localStorage.getItem('ns-api') || ''; } catch {}
+    const cands = [...new Set([...list, last].filter(Boolean))];
+    const probe = base => new Promise((ok, no) => {
+      const ctl = new AbortController(), t = setTimeout(() => { ctl.abort(); no(); }, 7000);
+      fetch(base + '/api/health', { signal: ctl.signal, cache: 'no-store' }).then(r => { clearTimeout(t); r.ok ? ok(base) : no(); }, () => { clearTimeout(t); no(); });
+    });
+    try { API = await Promise.any(cands.map(probe)); try { localStorage.setItem('ns-api', API); } catch {} } catch { API ||= cands[0]; }
+  })();
+  return picking;
 }
 const getTok = () => { try { return localStorage.getItem('ns-token') || ''; } catch { return ''; } };
 const setTok = t => { try { t ? localStorage.setItem('ns-token', t) : localStorage.removeItem('ns-token'); } catch {} };
 const withT = u => API + u + (getTok() ? (u.includes('?') ? '&' : '?') + 't=' + getTok() : '');
 async function api(path, body, method) {
   let r;
-  try {
-    const h = body !== undefined ? { 'Content-Type': 'application/json' } : {};
-    if (getTok()) h.Authorization = 'Bearer ' + getTok();
-    r = await fetch(API + '/api' + path, { method: method || (body !== undefined ? 'POST' : 'GET'),
-      keepalive: method === 'DELETE', headers: h, body: body !== undefined ? JSON.stringify(body) : undefined });
-  } catch { throw new Error('Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin.'); }
+  for (let i = 0; ; i++) {
+    try {
+      const h = body !== undefined ? { 'Content-Type': 'application/json' } : {};
+      if (getTok()) h.Authorization = 'Bearer ' + getTok();
+      r = await fetch(API + '/api' + path, { method: method || (body !== undefined ? 'POST' : 'GET'),
+        keepalive: method === 'DELETE', headers: h, body: body !== undefined ? JSON.stringify(body) : undefined });
+      break;
+    } catch {
+      // bağlantı koptu: başka kapıyı (ör. okul ağında Cloudflare) seçip tekrar dene
+      if (i < 2 && location.hostname.endsWith('github.io')) { await pickApi(true); await new Promise(ok => setTimeout(ok, 600 * (i + 1))); continue; }
+      throw new Error('Sunucuya ulaşılamadı. İnternet bağlantınızı kontrol edin. Okul ağındaysanız bir süre sonra tekrar deneyin.');
+    }
+  }
   const j = await r.json().catch(() => ({ error: `Beklenmeyen yanıt (${r.status})` }));
   if (!r.ok) throw Object.assign(new Error(j.error || 'Hata'), { status: r.status });
   return j;
