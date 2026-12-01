@@ -10,7 +10,19 @@ import { grayFrom, readSheet, readFile } from './omr.js';
 
 // ---------- yardımcılar ----------
 // Arayüz GitHub Pages'ten açılınca istekler bu Mac'teki sunucunun sabit adresine gider
-const API = location.hostname.endsWith('github.io') ? 'https://brk-macbook-air.tail234264.ts.net:8443' : '';
+// Arayüz GitHub Pages'ten açılınca sunucuya birden fazla yoldan ulaşılabilir (api.json): biri okul ağında
+// engelliyse (ör. MEB filtresi standart dışı portu ya da VPN alan adını kapatıyorsa) diğeri kullanılır.
+let API = '';
+async function pickApi() {
+  if (!location.hostname.endsWith('github.io')) return;
+  let list = ['https://brk-macbook-air.tail234264.ts.net:8443'];
+  try { const c = await (await fetch('api.json?' + Date.now(), { cache: 'no-store' })).json(); if (Array.isArray(c.api) && c.api.length) list = c.api; } catch {}
+  const probe = base => new Promise((ok, no) => {
+    const ctl = new AbortController(), t = setTimeout(() => { ctl.abort(); no(); }, 6000);
+    fetch(base + '/api/health', { signal: ctl.signal, cache: 'no-store' }).then(r => { clearTimeout(t); r.ok ? ok(base) : no(); }, () => { clearTimeout(t); no(); });
+  });
+  try { API = await Promise.any(list.map(probe)); } catch { API = list[0]; } // ilk yanıt veren kazanır
+}
 const getTok = () => { try { return localStorage.getItem('ns-token') || ''; } catch { return ''; } };
 const setTok = t => { try { t ? localStorage.setItem('ns-token', t) : localStorage.removeItem('ns-token'); } catch {} };
 const withT = u => API + u + (getTok() ? (u.includes('?') ? '&' : '?') + 't=' + getTok() : '');
@@ -1613,5 +1625,5 @@ function ExamLoader({ id, render: r }) {
   return e ? r(e) : html`<div class="wrap"><${Loading} err=${err}/></div>`;
 }
 
-render(html`<${App}/>`, document.getElementById('app'));
+pickApi().then(() => render(html`<${App}/>`, document.getElementById('app')));
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
