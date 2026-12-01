@@ -47,8 +47,10 @@ export const SHOW_PRICES = true;
 export const PLANS = {
   free: { name: 'Ücretsiz', price: 0, scans: 100, users: 1, branches: false,
     items: ['Ayda 100 optik okuma', 'Tüm sınav türleri, resmi puan', 'Analiz, karne, online sınav', '1 öğretmen'] },
-  okul: { name: 'Yıllık lisans', price: 800, kurumNet: 720, period: 'yıl', scans: Infinity, users: Infinity, branches: true,
-    items: ['Sınırsız optik okuma', 'Sınırsız öğretmen', 'Tüm özellikler', 'Ek şube: şube başına 800 TL/yıl'] },
+  ogretmen: { name: 'Bireysel', price: 400, period: 'yıl', scans: Infinity, users: 1, branches: false,
+    items: ['Sınırsız optik okuma', 'Tüm özellikler', 'Tek öğretmen için', 'Öğretmenin kendi ödemesi'] },
+  okul: { name: 'Kurum', price: 800, kurumNet: 720, period: 'yıl · şube başına', scans: Infinity, users: 10, branches: true,
+    items: ['Sınırsız optik okuma', 'Şube başına 10 öğretmen hesabı', 'Şubeler ve kurum geneli rapor', 'Okul ödemesinde indirimli: 720 TL'] },
 };
 
 export function fromTemplate(key) {

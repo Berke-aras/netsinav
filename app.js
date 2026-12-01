@@ -182,7 +182,7 @@ function Panel({ me }) {
     </div>`}
     ${me.plan?.limit && html`<div class="card row usage"><div class="grow"><div class="small mute">Bu ayki ücretsiz optik okuma</div>
       <b class="mono">${me.plan.used} / ${me.plan.limit}</b><div style="margin-top:6px"><${Bar} v=${me.plan.used} max=${me.plan.limit} color=${me.plan.used >= me.plan.limit ? 'var(--bad)' : undefined}/></div></div>
-      <a class="btn" href="#/ayarlar">Sınırsız okuma · ${PLANS.okul.price} TL/yıl</a></div>`}
+      <a class="btn" href="#/ayarlar">Sınırsız okuma · ${PLANS.ogretmen.price} TL/yıl</a></div>`}
     ${last && html`<div class="card row">
       <div class="grow"><div class="small mute">Son sınav</div><b style="font-size:1.1rem">${last.name}</b><div class="small mute">${last.n} form okundu${!last.hasKey ? ' · cevap anahtarı bekleniyor' : ''}</div></div>
       ${!last.hasKey ? html`<a class="btn accent" href=${`#/sinav/${last.id}/anahtar`}>Anahtarı gir</a>` : html`<a class="btn" href=${`#/sinav/${last.id}/sonuc`}>Sonuçlar</a><a class="btn accent" href=${'#/oku/' + last.id}>${ic('camera')} Okut</a>`}
@@ -1351,13 +1351,13 @@ function OnlineExam({ code }) {
 }
 
 // ---------- ayarlar ----------
-function Plans({ current, onPick, label }) {
+function Plans({ current, onPick, label, sel }) {
   return html`<div class="plans">${Object.entries(PLANS).map(([k, p]) => html`<div class=${cls('card plan', k === 'okul' && 'pop', current === k && 'cur')}>
     ${k === 'okul' && html`<span class="badge acc">Kurumlar için</span>`}
     <h3 style="margin:0">${p.name}</h3>
     <div class="price"><b>${p.price} TL</b>${p.period && html`<span class="mute"> / ${p.period}</span>`}</div>
     <ul>${p.items.map(x => html`<li>${ic('check', 15)} ${x}</li>`)}</ul>
-    ${current === k ? html`<span class="badge ok">Mevcut paketiniz</span>` : onPick && (k !== 'free' || !current) && html`<button class=${k === 'okul' ? 'accent' : 'primary'} onClick=${() => onPick(k)}>${label || (p.price ? 'Satın al' : 'Ücretsiz başla')}</button>`}
+    ${sel === k ? html`<span class="badge acc">Seçildi</span>` : current === k && !sel ? html`<span class="badge ok">Mevcut paketiniz</span>` : onPick && (k !== 'free' || !current) && html`<button class=${k === 'okul' ? 'accent' : 'primary'} onClick=${() => onPick(k)}>${label || (p.price ? 'Satın al' : 'Ücretsiz başla')}</button>`}
   </div>`)}</div>`;
 }
 const tl = n => n.toLocaleString('tr-TR', { maximumFractionDigits: 2 }) + ' TL';
@@ -1366,7 +1366,7 @@ const payLine = (k, v, c) => html`<div class="pay-line"><span class="mute">${k}<
 // Lisans satın alma: havale/EFT, sipariş kodu açıklamaya yazılır; kurum öderse gider pusulası (GVK md. 18, %17 stopaj)
 function PlanCard({ me, reloadMe }) {
   const pl = me.plan || { key: 'free' }, admin = me.user.role === 'admin';
-  const [d, setD] = useState(null), [f, setF] = useState({ seats: 1, payer: 'kisi', payerName: '' }), [ok, setOk] = useState([false, false]), [busy, setBusy] = useState(false);
+  const [d, setD] = useState(null), [f, setF] = useState({ plan: 'ogretmen', seats: 1, payer: 'kisi', payerName: '' }), [ok, setOk] = useState([false, false]), [busy, setBusy] = useState(false);
   useEffect(() => { if (admin) api('/pay').then(setD, x => toast(x, 1)); }, []);
   const act = async (path, body, msg) => { setBusy(true); try { setD(await api(path, body)); if (msg) toast(msg); reloadMe?.(); } catch (x) { toast(x, 1); } setBusy(false); };
   const o = d?.order, s = d?.seller, due = o && (o.payer === 'kurum' ? o.net : o.amount), pct = Math.round((d?.stopaj || 0.17) * 100);
@@ -1391,17 +1391,17 @@ function PlanCard({ me, reloadMe }) {
           <button class="link" disabled=${busy} onClick=${() => confirm('Sipariş iptal edilsin mi?') && act('/pay/cancel', { ref: o.ref })}>Siparişi iptal et</button></div>`}
       </div>`
     : html`<div class="stack">
-        <${Plans} current=${pl.key}/>
+        <${Plans} current=${pl.key} sel=${f.plan} label="Bunu seç" onPick=${k => k !== 'free' && setF({ ...f, plan: k, seats: 1, payer: k === 'ogretmen' ? 'kisi' : f.payer })}/>
         <div class="fields">
-          <label>Şube sayısı (merkez dahil)<input type="number" min="1" max="200" value=${f.seats} onInput=${e => setF({ ...f, seats: Math.max(1, +e.target.value | 0) })}/></label>
-          <label>Kim ödeyecek?<select value=${f.payer} onChange=${e => setF({ ...f, payer: e.target.value })}><option value="kisi">Ben ödeyeceğim</option><option value="kurum">Okul / kurum (indirimli)</option></select></label>
-          <label>${f.payer === 'kurum' ? 'Ödemeyi yapacak kurumun adı' : 'Havaleyi gönderecek kişinin adı soyadı'}<input value=${f.payerName} onInput=${e => setF({ ...f, payerName: e.target.value })}/></label>
+          ${f.plan === 'okul' && html`<label>Şube sayısı (merkez dahil)<input type="number" min="1" max="200" value=${f.seats} onInput=${e => setF({ ...f, seats: Math.max(1, +e.target.value | 0) })}/></label>
+          <label>Kim ödeyecek?<select value=${f.payer} onChange=${e => setF({ ...f, payer: e.target.value })}><option value="kisi">Ben ödeyeceğim</option><option value="kurum">Okul / kurum (indirimli)</option></select></label>`}
+          <label>${f.plan === 'okul' && f.payer === 'kurum' ? 'Ödemeyi yapacak kurumun adı' : 'Havaleyi gönderecek kişinin adı soyadı'}<input value=${f.payerName} onInput=${e => setF({ ...f, payerName: e.target.value })}/></label>
         </div>
-        <div class="card hint"><b>Toplam: ${tl((f.payer === 'kurum' ? d.kurumPrice : d.price) * f.seats)} / yıl</b>${f.payer === 'kurum' ? html` <span class="small">(kurumlara indirimli; ${f.seats > 1 ? `${f.seats} şube` : 'hesabımıza yatırılır'})</span><div class="small" style="margin-top:6px">Ayrıca kurum, ${tl(Math.round((d.kurumPrice / (1 - d.stopaj) - d.kurumPrice) * f.seats * 100) / 100)} gelir vergisi stopajını vergi dairesine öder; gider pusulası tutarı ${tl(Math.round(d.kurumPrice * f.seats / (1 - d.stopaj) * 100) / 100)} olur.</div>` : html` <span class="small mute">(tüm vergiler dahil)</span>`}</div>
-        ${f.payer === 'kurum' && html`<div class="card small" style="border:1.5px solid var(--bad);color:var(--bad);background:transparent"><b>Önemli:</b> Gider pusulasının imzalı örneği ödemeden sonra <b>${d.docDays} gün içinde</b> sisteme yüklenmeli ya da bizimle iletişime geçilmelidir${d.contact ? ` (${d.contact})` : ''}. Belge yüklenmezse lisans askıya alınır.</div>`}
+        <div class="card hint"><b>${PLANS[f.plan].name} · toplam: ${tl((f.plan === 'ogretmen' ? d.bireysel : f.payer === 'kurum' ? d.kurumPrice : d.price) * f.seats)} / yıl</b>${f.plan === 'okul' && f.payer === 'kurum' ? html` <span class="small">(kurumlara indirimli; ${f.seats > 1 ? `${f.seats} şube` : 'hesabımıza yatırılır'})</span><div class="small" style="margin-top:6px">Ayrıca kurum, ${tl(Math.round((d.kurumPrice / (1 - d.stopaj) - d.kurumPrice) * f.seats * 100) / 100)} gelir vergisi stopajını vergi dairesine öder; gider pusulası tutarı ${tl(Math.round(d.kurumPrice * f.seats / (1 - d.stopaj) * 100) / 100)} olur.</div>` : html` <span class="small mute">(tüm vergiler dahil)</span>`}</div>
+        ${f.plan === 'okul' && f.payer === 'kurum' && html`<div class="card small" style="border:1.5px solid var(--bad);color:var(--bad);background:transparent"><b>Önemli:</b> Gider pusulasının imzalı örneği ödemeden sonra <b>${d.docDays} gün içinde</b> sisteme yüklenmeli ya da bizimle iletişime geçilmelidir${d.contact ? ` (${d.contact})` : ''}. Belge yüklenmezse lisans askıya alınır.</div>`}
         <label class="chk" style="align-items:flex-start"><input type="checkbox" checked=${ok[0]} onChange=${e => setOk([e.target.checked, ok[1]])}/><span class="small"><a href="#/onbilgi" target="_blank">Ön bilgilendirme formu ve lisans koşullarını</a> ve <a href="#/sozlesme" target="_blank">Veri İşleme Sözleşmesi</a>'ni okudum, kabul ediyorum.</span></label>
         <label class="chk" style="align-items:flex-start"><input type="checkbox" checked=${ok[1]} onChange=${e => setOk([ok[0], e.target.checked])}/><span class="small">Lisansın ödemem onaylanınca hemen açılmasını istiyorum. Hemen kullanıma açılan dijital içerikte cayma hakkım olmadığını biliyorum.</span></label>
-        <div class="row"><button class="primary" disabled=${busy} onClick=${() => ok[0] && ok[1] ? act('/pay/order', { ...f, consent: d.terms }) : toast('Devam etmek için iki onay kutusunu da işaretleyin.', 1)}>Ödeme bilgilerini göster</button><span class="small mute">Kartla ödeme şu an yok.</span></div>
+        <div class="row"><button class="primary" disabled=${busy} onClick=${() => ok[0] && ok[1] ? act('/pay/order', { ...f, payer: f.plan === 'ogretmen' ? 'kisi' : f.payer, consent: d.terms }) : toast('Devam etmek için iki onay kutusunu da işaretleyin.', 1)}>Ödeme bilgilerini göster</button><span class="small mute">Kartla ödeme şu an yok.</span></div>
       </div>`}
     ${(d?.docs || []).map(x => html`<div class="card hint stack"><div class="row"><b class="grow">Gider pusulası bekleniyor</b><span class="badge acc">${x.ref}</span></div>
       <p class="small" style="margin:0">Kurumunuzun bu sipariş için düzenlediği gider pusulasının imzalı örneğini yükleyin (PDF ya da fotoğraf, en fazla 5 MB). ${x.docDue ? html`<b>Son gün: ${new Date(x.docDue).toLocaleDateString('tr-TR')}.</b>` : `Ödeme onaylandıktan sonra ${d.docDays} gün süreniz olur.`} </p><div class="card small" style="border:1.5px solid var(--bad);color:var(--bad);background:transparent"><b>Önemli:</b> Gider pusulasının imzalı örneği ödemeden sonra <b>${d.docDays} gün içinde</b> sisteme yüklenmeli ya da bizimle iletişime geçilmelidir${d.contact ? ` (${d.contact})` : ''}. Belge yüklenmezse lisans askıya alınır.</div>
@@ -1569,7 +1569,7 @@ function App() {
   const [me, setMe] = useState(undefined);
   const loadMe = () => api('/me').then(setMe, () => setMe(null));
   const [, setCfg] = useState(0);
-  useEffect(() => { loadMe(); api('/config').then(c => { Object.assign(OPERATOR, { name: c.seller || OPERATOR.name, email: c.email || OPERATOR.email, address: c.address || OPERATOR.address, contact: c.contact || '', price: c.price, kurumPrice: c.kurumPrice, stopaj: c.stopaj }); setCfg(1); }, () => {}); }, []);
+  useEffect(() => { loadMe(); api('/config').then(c => { Object.assign(OPERATOR, { name: c.seller || OPERATOR.name, email: c.email || OPERATOR.email, address: c.address || OPERATOR.address, contact: c.contact || '', price: c.price, kurumPrice: c.kurumPrice, bireysel: c.bireysel, kurumUsers: c.kurumUsers, stopaj: c.stopaj }); setCfg(1); }, () => {}); }, []);
   if (p[0] === 's') return html`<${OnlineExam} code=${p[1]}/><${Toasts}/>`;
   if (p[0] === 'karne') return html`<${PublicKarne} token=${p[1]}/><${Toasts}/>`;
   if (p[0] === 'kvkk' || p[0] === 'sozlesme' || p[0] === 'onbilgi') return html`<div class="wrap" style="max-width:860px"><div class="row noprint"><a href="#/">← Ana sayfa</a><span class="grow"></span><button onClick=${() => print()}>${ic('printer')} Yazdır / PDF</button></div>${p[0] === 'kvkk' ? html`<${Aydinlatma}/>` : p[0] === 'onbilgi' ? html`<${OnBilgi}/>` : html`<${Sozlesme}/>`}</div><${Toasts}/>`;
