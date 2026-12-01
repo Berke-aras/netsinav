@@ -1383,9 +1383,10 @@ function PlanCard({ me, reloadMe }) {
           : html`<div class="card hint small">${new Date(o.notified).toLocaleDateString('tr-TR')} tarihinde ödeme bildirdiniz. Ödeme hesabımıza geçince lisansınız açılır; genellikle aynı gün içinde.</div>`}
         <div class="pay-box">${payLine('Alıcı', s.name, s.name)}${payLine('IBAN', s.iban, s.iban.replace(/\s/g, ''))}${payLine('Gönderilecek tutar', tl(due))}${payLine('Açıklama', o.ref, o.ref)}</div>
         ${o.payer === 'kurum' && html`<div class="stack"><b>Okul / kurum ödemesi için</b>
-          <p class="small" style="margin:0">Satıcı fatura düzenlemez. Bu satış, kendi yazdığımız bilgisayar programının kullanım lisansıdır (Gelir Vergisi Kanunu md. 18). Kurumunuz ödemeyi <b>gider pusulası</b> ile yapar: lisans bedeli ${tl(o.amount)}, kurumun keseceği %${pct} gelir vergisi stopajı ${tl(o.stopaj)}, hesaba yatacak tutar ${tl(o.net)}. Stopajı kurum muhtasar beyannamesiyle öder.</p>
-          <div class="pay-box">${payLine('Satıcı adı soyadı', s.name)}${payLine('T.C. kimlik no', s.tckn || 'Satıcıdan isteyin: ' + d.contact)}${payLine('Adres', s.address || 'Satıcıdan isteyin: ' + d.contact)}${payLine('Gider pusulası açıklaması', desc)}</div>
-          <div><button onClick=${() => copyText(`Gider pusulası bilgileri\nSatıcı: ${s.name}\nT.C. kimlik no: ${s.tckn || '-'}\nAdres: ${s.address || '-'}\nIBAN: ${s.iban}\nBrüt tutar: ${tl(o.amount)}\nStopaj (%${pct}): ${tl(o.stopaj)}\nÖdenecek net tutar: ${tl(o.net)}\nAçıklama: ${desc}`)}>Tüm bilgileri kopyala (muhasebeye göndermek için)</button></div></div>`}
+          <p class="small" style="margin:0">Satıcı fatura düzenlemez. Bu satış, kendi yazdığımız bilgisayar programının kullanım lisansıdır (Gelir Vergisi Kanunu md. 18). Kurumunuz ödemeyi <b>gider pusulası</b> ile yapar. Gider pusulasına brüt <b>${tl(o.gross)}</b> yazılır; kurum bunun %${pct}'sini (${tl(o.stopaj)}) gelir vergisi stopajı olarak keser ve muhtasar beyannamesiyle öder, kalan <b>${tl(o.net)}</b> tutarını hesabımıza yatırır.</p>
+          <div class="card hint small">Gider pusulasının imzalı bir örneğini ödemeden sonra en geç ${d.docDays} gün içinde bu sayfadan yükleyin. Yüklenmezse lisans geri alınabilir.</div>
+          <div class="pay-box">${payLine('Satıcı adı soyadı', s.name)}${payLine('T.C. kimlik no', s.tckn || 'Satıcıdan isteyin: ' + d.contact)}${payLine('Adres', s.address || 'Satıcıdan isteyin: ' + d.contact)}${payLine('Gider pusulası brüt tutarı', tl(o.gross))}${payLine(`Stopaj (%${pct})`, tl(o.stopaj))}${payLine('Gider pusulası açıklaması', desc)}</div>
+          <div><button onClick=${() => copyText(`Gider pusulası bilgileri\nSatıcı: ${s.name}\nT.C. kimlik no: ${s.tckn || '-'}\nAdres: ${s.address || '-'}\nIBAN: ${s.iban}\nBrüt tutar: ${tl(o.gross)}\nStopaj (%${pct}): ${tl(o.stopaj)}\nÖdenecek net tutar: ${tl(o.net)}\nAçıklama: ${desc}`)}>Tüm bilgileri kopyala (muhasebeye göndermek için)</button></div></div>`}
         ${o.status === 'bekliyor' && html`<div class="row"><button class="primary" disabled=${busy} onClick=${() => confirm(`${tl(due)} tutarındaki ödemeyi ${o.ref} açıklamasıyla gönderdiniz mi?`) && act('/pay/notify', { ref: o.ref }, 'Ödeme bildiriminiz alındı.')}>Ödemeyi yaptım</button>
           <button class="link" disabled=${busy} onClick=${() => confirm('Sipariş iptal edilsin mi?') && act('/pay/cancel', { ref: o.ref })}>Siparişi iptal et</button></div>`}
       </div>`
@@ -1396,25 +1397,40 @@ function PlanCard({ me, reloadMe }) {
           <label>Kim ödeyecek?<select value=${f.payer} onChange=${e => setF({ ...f, payer: e.target.value })}><option value="kisi">Ben ödeyeceğim (havale/EFT)</option><option value="kurum">Okul / kurum ödeyecek (gider pusulası)</option></select></label>
           <label>${f.payer === 'kurum' ? 'Ödemeyi yapacak kurumun adı' : 'Havaleyi gönderecek kişinin adı soyadı'}<input value=${f.payerName} onInput=${e => setF({ ...f, payerName: e.target.value })}/></label>
         </div>
-        <div class="card hint"><b>Toplam: ${tl(d.price * f.seats)} / yıl</b> <span class="small mute">(tüm vergiler dahil${f.payer === 'kurum' ? `; kurum %${pct} stopajı keser, hesaba ${tl(Math.round(d.price * f.seats * (1 - d.stopaj) * 100) / 100)} yatırır` : ''})</span></div>
+        <div class="card hint"><b>Toplam: ${tl(d.price * f.seats)} / yıl</b> <span class="small mute">(tüm vergiler dahil)</span>${f.payer === 'kurum' && html`<div class="small" style="margin-top:6px">Kurum ödemelerinde gider pusulası tutarı <b>${tl(Math.round(d.price * f.seats / (1 - d.stopaj) * 100) / 100)}</b> olur: ${tl(d.price * f.seats)} hesabımıza yatırılır, %${pct} gelir vergisi stopajını kurum vergi dairesine öder. Gider pusulasının imzalı örneği ödemeden sonra ${d.docDays} gün içinde buraya yüklenir.</div>`}</div>
         <label class="chk" style="align-items:flex-start"><input type="checkbox" checked=${ok[0]} onChange=${e => setOk([e.target.checked, ok[1]])}/><span class="small"><a href="#/onbilgi" target="_blank">Ön bilgilendirme formu ve lisans koşullarını</a> ve <a href="#/sozlesme" target="_blank">Veri İşleme Sözleşmesi</a>'ni okudum, kabul ediyorum.</span></label>
         <label class="chk" style="align-items:flex-start"><input type="checkbox" checked=${ok[1]} onChange=${e => setOk([ok[0], e.target.checked])}/><span class="small">Lisansın ödemem onaylanınca hemen açılmasını istiyorum. Hemen kullanıma açılan dijital içerikte cayma hakkım olmadığını biliyorum.</span></label>
         <div class="row"><button class="primary" disabled=${busy} onClick=${() => ok[0] && ok[1] ? act('/pay/order', { ...f, consent: d.terms }) : toast('Devam etmek için iki onay kutusunu da işaretleyin.', 1)}>Ödeme bilgilerini göster</button><span class="small mute">Kartla ödeme şu an yok.</span></div>
       </div>`}
+    ${(d?.docs || []).map(x => html`<div class="card hint stack"><div class="row"><b class="grow">Gider pusulası bekleniyor</b><span class="badge acc">${x.ref}</span></div>
+      <p class="small" style="margin:0">Kurumunuzun bu sipariş için düzenlediği gider pusulasının imzalı örneğini yükleyin (PDF ya da fotoğraf, en fazla 5 MB). ${x.docDue ? html`<b>Son gün: ${new Date(x.docDue).toLocaleDateString('tr-TR')}.</b>` : `Ödeme onaylandıktan sonra ${d.docDays} gün süreniz olur.`} Süresinde yüklenmezse lisans geri alınabilir.</p>
+      <label class="btn primary" style="align-self:flex-start">${ic('file')} Gider pusulasını yükle<input type="file" accept="application/pdf,image/jpeg,image/png" hidden disabled=${busy} onChange=${e => {
+        const file = e.target.files[0]; e.target.value = '';
+        if (!file) return;
+        if (file.size > 5e6) return toast('Dosya 5 MB’tan büyük. Daha küçük bir fotoğraf ya da PDF seçin.', 1);
+        const rd = new FileReader();
+        rd.onload = () => act('/pay/doc', { ref: x.ref, name: file.name, type: file.type, data: String(rd.result).split(',')[1] }, 'Gider pusulası yüklendi. Teşekkürler.');
+        rd.readAsDataURL(file);
+      }}/></label></div>`)}
     ${d?.history?.length > 0 && html`<div class="small mute">Ödeme geçmişi: ${d.history.map(h => `${new Date(h.done).toLocaleDateString('tr-TR')} · ${h.name} · ${tl(h.amount)} · ${h.ref}`).join(' | ')}</div>`}
   </div>`;
 }
 function PayAdmin({ d, reload }) {
   const [st, setSt] = useState(d.settings);
-  const OST = { bekliyor: ['Ödeme bekleniyor', ''], bildirildi: ['Ödeme bildirildi', 'acc'], onaylandi: ['Onaylandı', 'ok'], reddedildi: ['Reddedildi', ''] };
-  const open = d.orders.filter(o => o.status === 'bekliyor' || o.status === 'bildirildi'), past = d.orders.filter(o => !open.includes(o));
+  const OST = { bekliyor: ['Ödeme bekleniyor', ''], bildirildi: ['Ödeme bildirildi', 'acc'], onaylandi: ['Onaylandı', 'ok'], reddedildi: ['Reddedildi', ''], geri_alindi: ['Lisans geri alındı', ''] };
+  const late = o => o.payer === 'kurum' && o.status === 'onaylandi' && !o.docAt && o.docDue && o.docDue < Date.now();
+  const open = d.orders.filter(o => o.status === 'bekliyor' || o.status === 'bildirildi' || late(o)), past = d.orders.filter(o => !open.includes(o));
   const ord = async (ref, action) => {
     if (!confirm(action === 'approve' ? `${ref}: ödeme hesaba geçti mi? Lisans 1 yıl uzatılacak.` : `${ref}: ödeme reddedilsin mi? Geçici lisans kapanır.`)) return;
     try { await api('/admin/order', { ref, action }); toast(action === 'approve' ? 'Onaylandı, lisans eklendi' : 'Reddedildi'); reload(); } catch (x) { toast(x, 1); }
   };
   const row = o => html`<tr><td class="small">${new Date(o.notified || o.created).toLocaleString('tr-TR')}</td><td>${o.org}</td><td>${o.name}</td><td class="mono">${o.ref}</td>
-    <td class="n">${o.payer === 'kurum' ? `${o.net} TL (brüt ${o.amount})` : `${o.amount} TL`}</td><td class="small">${o.payerName}</td><td><span class=${cls('badge', OST[o.status][1])}>${OST[o.status][0]}</span></td>
-    <td>${open.includes(o) && html`<button class="small-btn accent" onClick=${() => ord(o.ref, 'approve')}>Para geldi, onayla</button> <button class="link danger" onClick=${() => ord(o.ref, 'reject')}>Reddet</button>`}</td></tr>`;
+    <td class="n">${o.net} TL${o.payer === 'kurum' ? ` (gider pusulası ${o.gross})` : ''}</td><td class="small">${o.payerName}</td><td><span class=${cls('badge', OST[o.status][1])}>${OST[o.status][0]}</span></td>
+    <td>${o.payer === 'kurum' && o.status !== 'reddedildi' && (o.docAt ? html`<button class="link" onClick=${() => openDoc(o.ref)}>Gider pusulası</button>` : html`<span class=${cls('small', !late(o) && 'mute')} style=${late(o) ? 'color:var(--bad);font-weight:600' : ''}>Gider pusulası yok${o.docDue ? ` · son gün ${new Date(o.docDue).toLocaleDateString('tr-TR')}` : ''}</span>`)}
+      ${(o.status === 'bekliyor' || o.status === 'bildirildi') && html` <button class="small-btn accent" onClick=${() => ord(o.ref, 'approve')}>Para geldi, onayla</button> <button class="link danger" onClick=${() => ord(o.ref, 'reject')}>Reddet</button>`}
+      ${late(o) && html` <button class="link danger" onClick=${() => revoke(o.ref)}>Lisansı geri al</button>`}</td></tr>`;
+  const openDoc = async ref => { try { const j = await api('/admin/doc', { ref }); open(URL.createObjectURL(new Blob([Uint8Array.from(atob(j.data), c => c.charCodeAt(0))], { type: j.type })), '_blank'); } catch (x) { toast(x, 1); } };
+  const revoke = async ref => { if (!confirm(`${ref}: gider pusulası süresinde yüklenmedi. Bu ödemeyle eklenen 1 yıl geri alınsın mı?`)) return; try { await api('/admin/revoke', { ref }); toast('Lisans geri alındı'); reload(); } catch (x) { toast(x, 1); } };
   const F = [['seller', 'Satıcı adı soyadı (sözleşmelerde)'], ['email', 'E-posta'], ['contact', 'Telefon'], ['address', 'Açık adres'], ['iban', 'IBAN'], ['iban_name', 'Hesap sahibinin adı soyadı'], ['tckn', 'T.C. kimlik no (gider pusulası için)']];
   return html`<div class="card stack"><h3 style="margin:0">Ödemeler</h3><p class="small mute" style="margin:0">Bankada açıklama kodunu ve tutarı kontrol edip onaylayın; kurumun lisansı 1 yıl uzar. ${!st.iban && html`<b>IBAN girilmeden satış ekranı açılmaz.</b>`}</p>
     <div class="tbl-wrap"><table><thead><tr><th>Tarih</th><th>Kurum</th><th>Paket</th><th>Kod</th><th class="n">Hesaba</th><th>Ödeyen</th><th>Durum</th><th></th></tr></thead>
@@ -1422,6 +1438,7 @@ function PayAdmin({ d, reload }) {
     ${past.length > 0 && html`<details><summary class="small">Geçmiş (${past.length})</summary><div class="tbl-wrap"><table><tbody>${past.map(row)}</tbody></table></div></details>`}
     <details open=${!st.iban}><summary class="small">Satıcı ve ödeme bilgileri</summary><form class="stack" style="margin-top:8px" onSubmit=${async e => { e.preventDefault(); try { await api('/admin/settings', st); toast('Kaydedildi'); reload(); } catch (x) { toast(x, 1); } }}>
       <div class="fields">${F.map(([k, t]) => html`<label>${t}<input value=${st[k] || ''} onInput=${e => setSt({ ...st, [k]: e.target.value })}/></label>`)}
+        <label>Kurum ödemesinde gider pusulası yükleme süresi<select value=${st.doc_days || '30'} onChange=${e => setSt({ ...st, doc_days: e.target.value })}><option value="30">30 gün</option><option value="60">60 gün</option></select></label>
         <label>"Ödemeyi yaptım" sonrası geçici açılış<select value=${st.prov_days || '0'} onChange=${e => setSt({ ...st, prov_days: e.target.value })}>${['0', '1', '2', '3'].map(n => html`<option value=${n}>${n === '0' ? 'yok' : n + ' gün'}</option>`)}</select></label></div>
       <div class="row end"><button class="primary">Kaydet</button></div></form></details>
   </div>`;
@@ -1583,6 +1600,7 @@ function App() {
           ${me.branches.map(b => html`<option value=${b.id}>${b.id === me.home.id ? b.name + ' (merkez)' : b.name}</option>`)}</select>` : html`<span class="small mute">${me.org.name}</span>`}
         <button class="link" onClick=${async () => { await api('/logout', {}).catch(() => {}); setTok(''); setMe(null); go('/'); }}>Çıkış</button>`
       : html`<span class="grow"></span><a href="#/giris">Giriş</a><a class="btn primary" href="#/kayit">Kayıt ol</a>`}</header>
+    ${authed && me.docs > 0 && p[0] !== 'ayarlar' && html`<div class="wrap" style="padding-bottom:0"><div class="card hint row"><span class="grow">Kurumunuzun ödemesi için düzenlenen gider pusulasının örneği henüz yüklenmedi.</span><a class="btn primary" href="#/ayarlar">Şimdi yükle</a></div></div>`}
     ${page}
     ${authed && html`<nav class="tabbar">${[['panel', 'home', 'Panel'], ['sinavlar', 'file', 'Sınavlar'], ['okut', 'camera', 'Okut'], ['ogrenciler', 'users', 'Öğrenciler'], ['ayarlar', 'settings', 'Ayarlar']]
       .map(([k, i, t]) => html`<a href=${'#/' + k} class=${p[0] === k || (k === 'sinavlar' && p[0] === 'sinav') ? 'on' : ''}><span>${ic(i, 22)}</span>${t}</a>`)}</nav>`}
