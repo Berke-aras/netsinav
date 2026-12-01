@@ -1,7 +1,7 @@
 import { html } from './vendor/preact-htm.js';
 
 // Hizmeti sunanın bilgileri: köşeli parantezleri kendi bilgilerinizle değiştirin.
-export const OPERATOR = { name: '[Ad Soyad / Şirket unvanı]', email: '[iletişim e-postası]', address: '[açık adres]' };
+export const OPERATOR = { name: '[Ad Soyad / Şirket unvanı]', email: '[iletişim e-postası]', address: '[açık adres: giriş yaptıktan sonra görünür]' };
 export const UPDATED = '30.11.2026';
 
 const Data = () => html`<table class="kv"><thead><tr><th>Kişi grubu</th><th>Veri</th><th>Amaç</th></tr></thead><tbody>
@@ -94,7 +94,7 @@ export function OnBilgi() {
     <h2>2. Ürün</h2>
     <p>NetSınav deneme sınavı ve optik okuma bilgisayar programının, bir kurum (ve satın alınan şube sayısı) adına 1 yıllık kullanım lisansı: sınırsız optik okuma, sınırsız öğretmen hesabı ve tüm özellikler. Program internet tarayıcısında çalışır; internet bağlantısı gerekir.</p>
     <h2>3. Fiyat</h2>
-    <p>Yıllık lisans: şube başına ${OPERATOR.price || 800} TL (tüm vergiler dahil). Ek ücret yoktur. Bedel, satıcının kendi yazdığı bilgisayar programının lisans bedeli olduğundan Gelir Vergisi Kanunu md. 18 kapsamındadır ve fatura düzenlenmez. Okul veya kurum ödüyorsa ödeme gider pusulasıyla yapılır: gider pusulası tutarı, yukarıdaki bedele %${pct} gelir vergisi stopajı eklenerek bulunur (şube başına ${(Math.round((OPERATOR.price || 800) / (1 - (OPERATOR.stopaj || 0.17)) * 100) / 100).toLocaleString('tr-TR')} TL). Kurum stopajı keserek vergi dairesine öder, yukarıdaki bedeli satıcının hesabına yatırır ve gider pusulasının imzalı örneğini ödemeden sonra en geç 30 gün içinde programa yükler. Yüklenmezse satıcı bu ödemeyle tanımlanan lisans süresini geri alabilir.</p>
+    <p>Yıllık lisans: şube başına ${OPERATOR.price || 800} TL (tüm vergiler dahil). Ek ücret yoktur. Bedel, satıcının kendi yazdığı bilgisayar programının lisans bedeli olduğundan Gelir Vergisi Kanunu md. 18 kapsamındadır ve fatura düzenlenmez. Okul veya kurum ödüyorsa ödeme gider pusulasıyla yapılır: kurumlara indirimli fiyat uygulanır: şube başına gider pusulası tutarı ${(Math.round((OPERATOR.kurumPrice || 720) / (1 - (OPERATOR.stopaj || 0.17)) * 100) / 100).toLocaleString('tr-TR')} TL'dir, bunun %${pct}'si gelir vergisi stopajı olarak kurumca vergi dairesine ödenir, ${OPERATOR.kurumPrice || 720} TL'si satıcının hesabına yatırılır. Kurum, gider pusulasının imzalı örneğini ödemeden sonra en geç 30 gün içinde programa yükler. Yüklenmezse satıcı bu ödemeyle tanımlanan lisans süresini geri alabilir.</p>
     <h2>4. Ödeme ve teslim</h2>
     <p>Ödeme, satın alma ekranında gösterilen banka hesabına havale veya EFT ile, açıklamaya sipariş kodu yazılarak yapılır. Ödeme satıcının hesabına geçtiği gün (en geç 2 iş günü içinde) lisans kurum hesabına tanımlanır; süre o andan başlar, mevcut lisans varsa üzerine eklenir.</p>
     <h2>5. Lisans koşulları</h2>

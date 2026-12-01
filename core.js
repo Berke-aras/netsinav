@@ -47,7 +47,7 @@ export const SHOW_PRICES = true;
 export const PLANS = {
   free: { name: 'Ücretsiz', price: 0, scans: 100, users: 1, branches: false,
     items: ['Ayda 100 optik okuma', 'Tüm sınav türleri, resmi puan', 'Analiz, karne, online sınav', '1 öğretmen'] },
-  okul: { name: 'Yıllık lisans', price: 800, period: 'yıl', scans: Infinity, users: Infinity, branches: true,
+  okul: { name: 'Yıllık lisans', price: 800, kurumNet: 720, period: 'yıl', scans: Infinity, users: Infinity, branches: true,
     items: ['Sınırsız optik okuma', 'Sınırsız öğretmen', 'Tüm özellikler', 'Ek şube: şube başına 800 TL/yıl'] },
 };
 
