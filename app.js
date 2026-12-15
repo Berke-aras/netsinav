@@ -1,5 +1,5 @@
 import { html, render, useState, useEffect, useRef, useMemo } from './vendor/preact-htm.js';
-import { TEMPLATES, fromTemplate, totalQ, score, OPTS, layout, isRight, assignBooklet, PLANS, SHOW_PRICES, BOOK_DEFAULTS, paginateBooklet } from './core.js';
+import { TEMPLATES, fromTemplate, totalQ, score, OPTS, layout, isRight, assignBooklet, PLANS, SHOW_PRICES, BOOK_DEFAULTS, paginateBooklet } from './core.js?v=20261215';
 import { formSVG } from './form.js';
 import { ic } from './icons.js';
 import { Aydinlatma, Sozlesme, OnBilgi, OPERATOR } from './kvkk.js';
@@ -927,7 +927,7 @@ function BookletPages({ pages, metrics, head, title, orgName, pageNum, totalPage
   </div>`);
 }
 function BookletPrint({ exam, org, media }) {
-  const [b, setB] = useState(() => ({ ...BOOK_DEFAULTS, title: exam.name, ...exam.book }));
+  const [b, setB] = useState(() => ({ ...BOOK_DEFAULTS, title: exam.name, ...Object.fromEntries(Object.entries(exam.book || {}).filter(([, v]) => v != null)) }));
   const byQ = useMemo(() => new Map(media.map(m => [m.q, m])), [media]);
   const save = async () => { try { await api('/exams/' + exam.id, { ...exam, book: b }, 'PUT'); toast('Kitapçık ayarları kaydedildi'); } catch (x) { toast(x, 1); } };
   const rawItems = useMemo(() => {
