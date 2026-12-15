@@ -252,3 +252,152 @@ export function layout(exam) {
 export const assignBooklet = no => +String(no).replace(/\D/g, '') % 2 ? 'A' : 'B';
 export const qrText = (examId, studentId = 0) => `NS:${examId}:${studentId}`;
 export const parseQr = t => { const m = /^NS:(\d+):(\d+)$/.exec(t || ''); return m && { examId: +m[1], studentId: +m[2] }; };
+
+// ---------- Kitapçık A4 sayfalama motoru ----------
+export const BOOK_MARGINS = { dar: 10, normal: 13, genis: 17 };
+export const BOOK_GAPS = { siki: 3, normal: 5, ferah: 8 };
+export const BOOK_DEFAULTS = { cols: 2, per: 0, margin: 'normal', gap: 'normal', secBreak: true, pageNum: true, title: '', note: '', key: true, form: false };
+
+// Sırayı koruyarak soruları `cols` sütuna en düşük toplam yükseklikle böler (sürekli akışta sonraki derse yer açar)
+function balanceColumns(items, cols, qgap, rawH) {
+  if (cols <= 1 || items.length <= 1) return [items];
+  const hs = items.map(rawH);
+  let lo = Math.max(...hs), hi = hs.reduce((a, b) => a + b, 0) + qgap * Math.max(0, items.length - 1);
+  const split = limit => {
+    const out = Array.from({ length: cols }, () => []);
+    let c = 0, ch = 0;
+    for (let i = 0; i < items.length; i++) {
+      const add = out[c].length ? qgap + hs[i] : hs[i];
+      if (out[c].length && ch + add > limit) {
+        c++;
+        if (c >= cols) return null;
+        ch = hs[i];
+      } else ch += add;
+      out[c].push(items[i]);
+    }
+    return out;
+  };
+  for (let k = 0; k < 14; k++) {
+    const mid = (lo + hi) / 2;
+    if (split(mid)) hi = mid; else lo = mid;
+  }
+  return split(hi + 0.5) || [items];
+}
+
+// Soruları gerçek A4 (210×297 mm) sayfalara böler; taşma, kesilme ve yetim başlık oluşmaz.
+export function paginateBooklet(items, opts = {}) {
+  const cols = [1, 2, 3].includes(+opts.cols) ? +opts.cols : 2;
+  const per = Math.max(0, +opts.per | 0);
+  const margin = BOOK_MARGINS[opts.margin] ?? BOOK_MARGINS.normal;
+  const qgap = BOOK_GAPS[opts.gap] ?? BOOK_GAPS.normal;
+  const cgap = cols === 3 ? 6 : 8;
+  const secBreak = opts.secBreak !== false;
+  const pageNum = opts.pageNum !== false;
+  const contentW = 210 - 2 * margin;
+  const contentH = 297 - 2 * margin;
+  const firstHeadH = opts.hasNote ? 27 : 20;
+  const miniHeadH = 8;
+  const footH = pageNum ? 7 : 0;
+  const secH = 9.5;
+  const safe = 3;
+  const colW = (contentW - (cols - 1) * cgap) / cols;
+  const imgW = Math.max(20, colW - 8);
+  const rawH = it => Math.max(10, it.w > 0 && it.h > 0 ? imgW * (it.h / it.w) : imgW * 0.62);
+
+  // Ardışık ders/kazanım grupları
+  const groups = [];
+  for (const it of items) {
+    const k = it.secKey ?? '';
+    if (!groups.length || groups.at(-1).secKey !== k) groups.push({ secKey: k, secName: it.secName || '', list: [it] });
+    else groups.at(-1).list.push(it);
+  }
+
+  const pages = [];
+  const newPage = secName => {
+    const pi = pages.length;
+    const avail = Math.max(40, contentH - (pi === 0 ? firstHeadH : miniHeadH) - footH - safe);
+    const p = { index: pi, blocks: [], usedH: 0, avail, qCount: 0, secName: secName || '' };
+    pages.push(p);
+    return p;
+  };
+
+  if (!groups.length) return { pages: [], metrics: { margin, qgap, cgap, cols, colW, imgW } };
+
+  let page = null;
+  for (let gi = 0; gi < groups.length; gi++) {
+    const g = groups[gi];
+    const hasNext = gi < groups.length - 1;
+    if (!page) page = newPage(g.secName);
+    else if (secBreak && page.blocks.length) page = newPage(g.secName);
+    else if (page.blocks.length) {
+      const topGap = 4;
+      const firstH = Math.min(rawH(g.list[0]), page.avail - secH);
+      if (page.avail - page.usedH < topGap + secH + firstH || (per > 0 && page.qCount >= per)) {
+        page = newPage(g.secName);
+      }
+    }
+
+    let idx = 0;
+    while (idx < g.list.length) {
+      if (per > 0 && page.qCount >= per) page = newPage(g.secName);
+      const showTitle = idx === 0 && !!g.secName;
+      const titleH = showTitle ? secH : 0;
+      const topGap = page.blocks.length ? 4 : 0;
+      const slotH = page.avail - page.usedH - topGap - titleH;
+      const needFirst = Math.min(rawH(g.list[idx]), Math.max(20, page.avail - titleH));
+      if (page.blocks.length && slotH < needFirst) {
+        page = newPage(g.secName);
+        continue;
+      }
+
+      const colItems = Array.from({ length: cols }, () => []);
+      const colH = Array(cols).fill(0);
+      let c = 0;
+      while (idx < g.list.length) {
+        if (per > 0 && page.qCount >= per) break;
+        const it = g.list[idx];
+        const h = rawH(it);
+        const addH = colItems[c].length ? qgap + h : h;
+        if (colH[c] + addH <= slotH) {
+          colItems[c].push({ ...it, maxH: null });
+          colH[c] += addH;
+          idx++;
+          page.qCount++;
+        } else if (colItems[c].length === 0) {
+          if (page.blocks.length > 0) break;
+          const cap = Math.max(20, Math.floor(slotH * 10) / 10);
+          colItems[c].push({ ...it, maxH: cap });
+          colH[c] = cap;
+          idx++;
+          page.qCount++;
+          c++;
+          if (c >= cols) break;
+        } else {
+          c++;
+          if (c >= cols) break;
+        }
+      }
+
+      let finalCols = colItems;
+      let blockH = Math.max(0, ...colH);
+      // Sürekli akışta ders bittiyse ve başka ders geliyorsa sütunları dengele ki altta yer açılsın
+      if (!secBreak && idx === g.list.length && hasNext && cols > 1) {
+        const flat = colItems.flat();
+        if (flat.length > 1) {
+          const bal = balanceColumns(flat, cols, qgap, rawH);
+          const balH = Math.max(...bal.map(col => col.reduce((a, x, i) => a + rawH(x) + (i ? qgap : 0), 0)));
+          if (balH <= slotH) { finalCols = bal; blockH = balH; }
+        }
+      }
+
+      if (finalCols.some(col => col.length)) {
+        page.blocks.push({ title: showTitle ? g.secName : '', cols: finalCols, topGap });
+        page.usedH += topGap + titleH + blockH;
+        if (!page.secName && g.secName) page.secName = g.secName;
+      }
+      if (idx < g.list.length) page = newPage(g.secName);
+    }
+  }
+
+  return { pages, metrics: { margin, qgap, cgap, cols, colW, imgW } };
+}

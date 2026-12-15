@@ -1,5 +1,5 @@
 import { html, render, useState, useEffect, useRef, useMemo } from './vendor/preact-htm.js';
-import { TEMPLATES, fromTemplate, totalQ, score, OPTS, layout, isRight, assignBooklet, PLANS, SHOW_PRICES } from './core.js';
+import { TEMPLATES, fromTemplate, totalQ, score, OPTS, layout, isRight, assignBooklet, PLANS, SHOW_PRICES, BOOK_DEFAULTS, paginateBooklet } from './core.js';
 import { formSVG } from './form.js';
 import { ic } from './icons.js';
 import { Aydinlatma, Sozlesme, OnBilgi, OPERATOR } from './kvkk.js';
@@ -890,34 +890,103 @@ function PdfCropper({ exam, src, start, onUploaded, onClose }) {
       ${sel && html`<div class="crop-sel" style=${{ left: sel.x * 100 + '%', top: sel.y * 100 + '%', width: sel.w * 100 + '%', height: sel.h * 100 + '%' }}></div>`}</div>
   </div></div>`;
 }
-const BOOK = { cols: 2, per: 0, title: '', note: '', key: true, form: false };
+// Görsellerin doğal boyutlarını paralel ölçer (kitapçık sayfalama için tek seferde günceller)
+function useImgDims(urls) {
+  const sig = urls.join('|');
+  const [st, setSt] = useState({ dims: {}, ready: !urls.length });
+  useEffect(() => {
+    if (!urls.length) { setSt({ dims: {}, ready: true }); return; }
+    let dead = false;
+    setSt(prev => ({ dims: prev.dims, ready: false }));
+    Promise.all(urls.map(u => new Promise(ok => {
+      const im = new Image();
+      im.onload = () => ok([u, { w: im.naturalWidth, h: im.naturalHeight }]);
+      im.onerror = () => ok([u, null]);
+      im.src = u;
+    }))).then(list => {
+      if (dead) return;
+      const dims = {};
+      for (const [u, d] of list) if (d && d.w && d.h) dims[u] = d;
+      setSt({ dims, ready: true });
+    });
+    return () => { dead = true; };
+  }, [sig]);
+  return st;
+}
+function BookletPages({ pages, metrics, head, title, orgName, pageNum, totalPages }) {
+  const pageStyle = { '--bk-m': metrics.margin + 'mm', '--bk-cols': metrics.cols, '--bk-cgap': metrics.cgap + 'mm', '--bk-qgap': metrics.qgap + 'mm' };
+  return pages.map((p, pi) => html`<div class="bk-page" style=${pageStyle}>
+    ${pi === 0 ? head : html`<div class="bk-rhead"><span>${title}</span><span>${p.secName}</span></div>`}
+    <div class="bk-body">${p.blocks.map(blk => html`<div class="bk-blk" style=${blk.topGap ? { marginTop: blk.topGap + 'mm' } : null}>
+      ${blk.title && html`<h3 class="bk-sec">${blk.title}</h3>`}
+      <div class="bk-grid">${blk.cols.map(col => html`<div class="bk-col">
+        ${col.map(it => html`<div class="bk-q"><b>${it.n}.</b><img src=${it.src} alt="" style=${it.maxH ? { maxHeight: it.maxH + 'mm' } : null}/></div>`)}
+      </div>`)}</div>
+    </div>`)}</div>
+    ${pageNum !== false && html`<div class="bk-foot"><span>${orgName || ''}</span><span>${pi + 1} / ${totalPages}</span></div>`}
+  </div>`);
+}
 function BookletPrint({ exam, org, media }) {
-  const [b, setB] = useState(() => ({ ...BOOK, title: exam.name, ...exam.book }));
-  const byQ = new Map(media.map(m => [m.q, m]));
+  const [b, setB] = useState(() => ({ ...BOOK_DEFAULTS, title: exam.name, ...exam.book }));
+  const byQ = useMemo(() => new Map(media.map(m => [m.q, m])), [media]);
   const save = async () => { try { await api('/exams/' + exam.id, { ...exam, book: b }, 'PUT'); toast('Kitapçık ayarları kaydedildi'); } catch (x) { toast(x, 1); } };
-  // Sırayla görseli olan sorular; sayfa başına soru sınırı varsa sayfalara bölünür
-  const items = []; let qi = 0;
-  exam.sections.forEach((s2, si) => { for (let k = 0; k < s2.count; k++, qi++) { const m = byQ.get(qi); if (m) items.push({ si, n: k + 1, q: qi, m }); } });
-  const pages = b.per > 0 ? Array.from({ length: Math.ceil(items.length / b.per) || 1 }, (_, i) => items.slice(i * b.per, (i + 1) * b.per)) : [items];
-  const head = html`<div class="bk-head">${org?.logo && html`<img src=${org.logo} alt=""/>`}<div class="grow"><b class="bk-title">${b.title || exam.name}</b><div class="small">${org?.name}${exam.date ? ' · ' + exam.date : ''}</div>
+  const rawItems = useMemo(() => {
+    const out = []; let qi = 0;
+    exam.sections.forEach((s2, si) => {
+      for (let k = 0; k < s2.count; k++, qi++) {
+        const m = byQ.get(qi);
+        if (m) out.push({ si, secKey: si, secName: s2.name, n: k + 1, q: qi, m, src: withT('/api/media/' + m.id) });
+      }
+    });
+    return out;
+  }, [exam, byQ]);
+  const { dims, ready } = useImgDims(useMemo(() => rawItems.map(x => x.src), [rawItems]));
+  const items = useMemo(() => rawItems.map(x => dims[x.src] ? { ...x, ...dims[x.src] } : x), [rawItems, dims]);
+  const { pages, metrics } = useMemo(() => paginateBooklet(items, {
+    cols: b.cols, per: b.per, margin: b.margin, gap: b.gap, secBreak: b.secBreak, pageNum: b.pageNum, hasNote: !!b.note
+  }), [items, b.cols, b.per, b.margin, b.gap, b.secBreak, b.pageNum, b.note]);
+  const titleText = b.title || exam.name;
+  const head = html`<div class="bk-head">${org?.logo && html`<img src=${org.logo} alt=""/>`}<div class="grow"><b class="bk-title">${titleText}</b><div class="small">${org?.name}${exam.date ? ' · ' + exam.date : ''}</div>
     ${b.note && html`<div class="bk-note">${b.note}</div>`}</div></div>`;
-  const key = (exam.key?.A || '').toUpperCase(); let ki = 0;
+  const key = (exam.key?.A || '').toUpperCase();
+  const keySections = useMemo(() => {
+    let ki = 0;
+    const all = exam.sections.map((s2, si) => {
+      const st = ki; ki += s2.count;
+      const slice = key.slice(st, st + s2.count);
+      const hasMedia = rawItems.some(x => x.si === si);
+      return { name: s2.name, count: s2.count, st, hasAns: slice.trim().length > 0, hasMedia };
+    });
+    const active = all.filter(s => s.hasAns || s.hasMedia);
+    return active.length ? active : all;
+  }, [exam, key, rawItems]);
+  const showKey = !!(b.key && key.trim());
+  const totalPages = pages.length + (showKey ? 1 : 0);
   return html`<div>
     <div class="card stack noprint" style="max-width:210mm;margin:0 auto 16px">
-      <div class="fields"><label>Kitapçık başlığı<input value=${b.title} onInput=${e => setB({ ...b, title: e.target.value })}/></label>
+      <div class="fields">
+        <label>Kitapçık başlığı<input value=${b.title} onInput=${e => setB({ ...b, title: e.target.value })}/></label>
         <label>Sütun<select value=${b.cols} onChange=${e => setB({ ...b, cols: +e.target.value })}><option value="1">Tek sütun</option><option value="2">İki sütun</option><option value="3">Üç sütun</option></select></label>
-        <label>Sayfa başına soru<select value=${b.per} onChange=${e => setB({ ...b, per: +e.target.value })}><option value="0">Otomatik (sığdığı kadar)</option>${[2, 4, 6, 8, 10, 12, 16, 20].map(n => html`<option value=${n}>${n} soru</option>`)}</select></label></div>
+        <label>Sayfa başına soru<select value=${b.per} onChange=${e => setB({ ...b, per: +e.target.value })}><option value="0">Otomatik (en uygun)</option>${[2, 4, 6, 8, 10, 12, 16, 20].map(n => html`<option value=${n}>En fazla ${n} soru</option>`)}</select></label>
+        <label>Kenar boşluğu<select value=${b.margin || 'normal'} onChange=${e => setB({ ...b, margin: e.target.value })}><option value="dar">Dar (10 mm)</option><option value="normal">Normal (13 mm)</option><option value="genis">Geniş (17 mm)</option></select></label>
+        <label>Soru aralığı<select value=${b.gap || 'normal'} onChange=${e => setB({ ...b, gap: e.target.value })}><option value="siki">Sıkı</option><option value="normal">Normal</option><option value="ferah">Ferah</option></select></label>
+      </div>
       <label>Açıklama <span class="mute">(ör. “Süre 75 dakikadır. Her soru 1 puandır.”)</span><input value=${b.note} onInput=${e => setB({ ...b, note: e.target.value })}/></label>
-      <div class="row"><label class="chk"><input type="checkbox" checked=${b.key} onChange=${e => setB({ ...b, key: e.target.checked })}/> Sona cevap anahtarı sayfası ekle</label>
+      <div class="row">
+        <label class="chk"><input type="checkbox" checked=${b.secBreak !== false} onChange=${e => setB({ ...b, secBreak: e.target.checked })}/> Her ders yeni sayfada başlasın</label>
+        <label class="chk"><input type="checkbox" checked=${b.pageNum !== false} onChange=${e => setB({ ...b, pageNum: e.target.checked })}/> Sayfa numarası</label>
+        <label class="chk"><input type="checkbox" checked=${b.key} onChange=${e => setB({ ...b, key: e.target.checked })}/> Sona cevap anahtarı ekle</label>
         <label class="chk"><input type="checkbox" checked=${b.form} onChange=${e => setB({ ...b, form: e.target.checked })}/> Sona boş optik form ekle</label>
-        <span class="grow"></span><button class="primary" onClick=${save}>Ayarları kaydet</button></div>
-      <p class="small mute" style="margin:0">${items.length} soru görseli var. Eksik sorular kitapçıkta atlanır; Sorular sekmesinden ekleyebilir ya da PDF'ten kırpabilirsiniz.</p>
+        <span class="grow"></span><button class="primary" onClick=${save}>Ayarları kaydet</button>
+      </div>
+      <p class="small mute" style="margin:0">${ready ? `${items.length} soru · ${totalPages} sayfa (A4)${b.form ? ' + 1 optik form' : ''} · Önizleme PDF çıktısıyla birebir aynıdır.` : `${items.length} soru ölçülüyor ve sayfalara yerleştiriliyor…`} Eksik sorular kitapçıkta atlanır.</p>
     </div>
-    ${pages.map((list, pi) => html`<div class="page booklet">${pi === 0 && head}
-      <div class="bk-cols" style=${{ columnCount: b.cols }}>${list.map((it, j) => html`${(j === 0 ? (pi === 0 || list[0].si !== pages[pi - 1].at(-1)?.si) : list[j - 1].si !== it.si) && html`<h3 class="bk-sec">${exam.sections[it.si].name}</h3>`}
-        <div class="bk-q"><b>${it.n}.</b><img src=${withT('/api/media/' + it.m.id)} alt=""/></div>`)}</div></div>`)}
-    ${b.key && key.trim() && html`<div class="page booklet">${head}<h3 class="bk-sec">Cevap anahtarı</h3>
-      <div class="bk-key">${exam.sections.map(s2 => { const st = ki; ki += s2.count; return html`<div><b>${s2.name}</b><div class="bk-key-grid">${Array.from({ length: s2.count }, (_, k) => html`<span>${k + 1}. <b>${key[st + k] && key[st + k] !== ' ' ? key[st + k] : '—'}</b></span>`)}</div></div>`; })}</div></div>`}
+    <${BookletPages} pages=${pages} metrics=${metrics} head=${head} title=${titleText} orgName=${org?.name} pageNum=${b.pageNum} totalPages=${totalPages}/>
+    ${showKey && html`<div class="bk-page bk-key-page" style=${{ '--bk-m': metrics.margin + 'mm' }}>
+      ${head}<h3 class="bk-sec">Cevap anahtarı</h3>
+      <div class="bk-key">${keySections.map(s2 => html`<div><b>${s2.name}</b><div class="bk-key-grid">${Array.from({ length: s2.count }, (_, k) => html`<span>${k + 1}. <b>${key[s2.st + k] && key[s2.st + k] !== ' ' ? key[s2.st + k] : '—'}</b></span>`)}</div></div>`)}</div>
+      ${b.pageNum !== false && html`<div class="bk-foot"><span>${org?.name || ''}</span><span>${totalPages} / ${totalPages}</span></div>`}
+    </div>`}
     ${b.form && html`<div dangerouslySetInnerHTML=${{ __html: formSVG(exam, org, null) }}></div>`}
   </div>`;
 }
@@ -1247,17 +1316,25 @@ function KazanimPrint({ org }) {
   const s = kkGet();
   const [qs, , err] = useLoad(() => s.sec?.length ? api('/kazanim/sorular', { kazanimlar: s.sec }) : Promise.resolve([]));
   const [give, setGive] = useState(null);
+  const rawItems = useMemo(() => {
+    if (!qs) return [];
+    const zf = s.zorluk === 'zor' ? 0.5 : s.zorluk === 'orta' ? 0.7 : null, sira = s.sira || (s.shuffle ? 'karisik' : 'kazanim');
+    const rnd = seeded(s.seed || 1);
+    const groups = s.sec.map(k => qs.filter(x => kNorm(x.kazanim) === kNorm(k) && (zf == null || (x.p != null && x.p < zf)))).filter(g => g.length);
+    for (const g of groups) {
+      if (sira === 'karisik') for (let i = g.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [g[i], g[j]] = [g[j], g[i]]; }
+      if (sira === 'kolay' || sira === 'zor') g.sort((a, b) => ((b.p ?? 0.5) - (a.p ?? 0.5)) * (sira === 'kolay' ? 1 : -1));
+    }
+    if (s.max > 0) { const take = groups.map(() => 0); for (let n = 0, gi = 0; n < s.max && take.some((t, i) => t < groups[i].length); gi = (gi + 1) % groups.length) if (take[gi] < groups[gi].length) { take[gi]++; n++; } groups.forEach((g, i) => g.splice(take[i])); }
+    return groups.flat().map((x, i) => ({ ...x, n: i + 1, secKey: kNorm(x.kazanim), secName: x.kazanim, src: withT('/api/media/' + x.media_id) }));
+  }, [qs, s]);
+  const { dims } = useImgDims(useMemo(() => rawItems.map(x => x.src), [rawItems]));
+  const items = useMemo(() => rawItems.map(x => dims[x.src] ? { ...x, ...dims[x.src] } : x), [rawItems, dims]);
+  const { pages, metrics } = useMemo(() => paginateBooklet(items, {
+    cols: s.cols || 2, per: s.per || 0, margin: 'normal', gap: 'normal', secBreak: false, pageNum: true, hasNote: false
+  }), [items, s.cols, s.per]);
   if (!qs) return html`<div class="wrap"><${Loading} err=${err}/></div>`;
-  // Zorluk filtresi → seçim sırasına göre kazanım grupları → sıralama → sınır (gruplar arasında eşit dağıtılır)
-  const zf = s.zorluk === 'zor' ? 0.5 : s.zorluk === 'orta' ? 0.7 : null, sira = s.sira || (s.shuffle ? 'karisik' : 'kazanim');
-  const rnd = seeded(s.seed || 1);
-  const groups = s.sec.map(k => qs.filter(x => kNorm(x.kazanim) === kNorm(k) && (zf == null || (x.p != null && x.p < zf)))).filter(g => g.length);
-  for (const g of groups) {
-    if (sira === 'karisik') for (let i = g.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [g[i], g[j]] = [g[j], g[i]]; }
-    if (sira === 'kolay' || sira === 'zor') g.sort((a, b) => ((b.p ?? 0.5) - (a.p ?? 0.5)) * (sira === 'kolay' ? 1 : -1));
-  }
-  if (s.max > 0) { const take = groups.map(() => 0); for (let n = 0, gi = 0; n < s.max && take.some((t, i) => t < groups[i].length); gi = (gi + 1) % groups.length) if (take[gi] < groups[gi].length) { take[gi]++; n++; } groups.forEach((g, i) => g.splice(take[i])); }
-  const items = groups.flat().map((x, i) => ({ ...x, n: i + 1 }));
+  const zf = s.zorluk === 'zor' ? 0.5 : s.zorluk === 'orta' ? 0.7 : null;
   const create = async e => {
     e.preventDefault();
     try { const r = await api('/kazanim/sinav', { media_ids: items.map(x => x.media_id), title: give.title, online: give.online, duration: give.duration });
@@ -1267,14 +1344,14 @@ function KazanimPrint({ org }) {
     ${items.length > 0 && html`<button onClick=${() => setGive({ title: kkTitle(s), online: true, duration: Math.max(10, Math.round(items.length * 1.5)) })}>${ic('monitor')} Online sınav olarak ver</button>`}
     <button class="primary" onClick=${() => print()}>${ic('printer')} Yazdır / PDF</button></div>`;
   if (!items.length) return html`<div>${bar}<div class="wrap"><${Empty} icon=${ic('book', 40)} title="Soru bulunamadı" text=${zf != null ? 'Seçilen zorlukta soru yok. Zorluk filtresini “Tüm sorular” yapmayı deneyin.' : KK_EMPTY}><a class="btn" href="#/kazanim-kitapcik">Kazanım seç</a></${Empty}></div></div>`;
-  const pages = s.per > 0 ? Array.from({ length: Math.ceil(items.length / s.per) }, (_, i) => items.slice(i * s.per, (i + 1) * s.per)) : [items];
-  const head = html`<div class="bk-head">${org?.logo && html`<img src=${org.logo} alt=""/>`}<div class="grow"><b class="bk-title">${kkTitle(s)}</b><div class="small">${org?.name} · ${items.length} soru</div></div></div>`;
+  const titleText = kkTitle(s);
+  const head = html`<div class="bk-head">${org?.logo && html`<img src=${org.logo} alt=""/>`}<div class="grow"><b class="bk-title">${titleText}</b><div class="small">${org?.name} · ${items.length} soru</div></div></div>`;
+  const totalPages = pages.length + (s.key !== false ? 1 : 0);
   return html`<div>${bar}<div class="wrap">
-    ${pages.map((list, pi) => html`<div class="page booklet">${pi === 0 && head}
-      <div class="bk-cols" style=${{ columnCount: s.cols || 2 }}>${list.map((it, j) => html`${(j === 0 ? (pi === 0 || kNorm(it.kazanim) !== kNorm(pages[pi - 1].at(-1).kazanim)) : kNorm(list[j - 1].kazanim) !== kNorm(it.kazanim)) && html`<h3 class="bk-sec">${it.kazanim}</h3>`}
-        <div class="bk-q"><b>${it.n}.</b><img src=${withT('/api/media/' + it.media_id)} alt=""/></div>`)}</div></div>`)}
-    ${s.key !== false && html`<div class="page booklet">${head}<h3 class="bk-sec">Cevap anahtarı</h3>
-      <div class="bk-key-grid" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px 10px">${items.map(it => html`<span>${it.n}. <b>${it.key === 'X' ? 'İptal' : it.key ? [it.key, ...it.alt].join('/') : '—'}</b><br/><span class="small" style="color:#666">${it.sinav} · ${it.ders} ${it.no}${it.p != null ? ` · başarı %${Math.round(it.p * 100)}` : ''}</span></span>`)}</div></div>`}
+    <${BookletPages} pages=${pages} metrics=${metrics} head=${head} title=${titleText} orgName=${org?.name} pageNum=${true} totalPages=${totalPages}/>
+    ${s.key !== false && html`<div class="bk-page bk-key-page" style=${{ '--bk-m': metrics.margin + 'mm' }}>${head}<h3 class="bk-sec">Cevap anahtarı</h3>
+      <div class="bk-key-grid" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px 10px">${items.map(it => html`<span>${it.n}. <b>${it.key === 'X' ? 'İptal' : it.key ? [it.key, ...it.alt].join('/') : '—'}</b><br/><span class="small" style="color:#666">${it.sinav} · ${it.ders} ${it.no}${it.p != null ? ` · başarı %${Math.round(it.p * 100)}` : ''}</span></span>`)}</div>
+      <div class="bk-foot"><span>${org?.name || ''}</span><span>${totalPages} / ${totalPages}</span></div></div>`}
   </div>
   ${give && html`<${Modal} title="Online sınav olarak ver" onClose=${() => setGive(null)}><form class="stack" onSubmit=${create}>
     <p class="small mute" style="margin:0">Bu ${items.length} soruyla yeni bir sınav oluşturulur: cevap anahtarı, kazanımlar ve soru görselleri hazır gelir. Öğrenciler sınav koduyla çözer; sonuçlar, kazanım analizi ve karneler otomatik oluşur. İsterseniz optik formunu yazdırıp kâğıt üzerinde de uygulayabilirsiniz.</p>
