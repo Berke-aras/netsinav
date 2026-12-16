@@ -1,5 +1,5 @@
 import { html, render, useState, useEffect, useRef, useMemo } from './vendor/preact-htm.js';
-import { TEMPLATES, fromTemplate, totalQ, score, OPTS, layout, isRight, assignBooklet, PLANS, SHOW_PRICES, BOOK_DEFAULTS, clampScale, paginateBooklet } from './core.js?v=20261216';
+import { TEMPLATES, fromTemplate, totalQ, score, OPTS, layout, isRight, assignBooklet, PLANS, SHOW_PRICES, BOOK_DEFAULTS, clampScale, paginateBooklet } from './core.js?v=20261216b';
 import { formSVG } from './form.js';
 import { ic } from './icons.js';
 import { Aydinlatma, Sozlesme, OnBilgi, OPERATOR } from './kvkk.js';
@@ -737,10 +737,27 @@ async function shrink(file, max = 1600) {
   return c.toDataURL('image/jpeg', 0.85);
 }
 const readData = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
-function Questions({ exam }) {
+function Questions({ exam, onSaved }) {
   const [media, reload] = useLoad(() => api(`/exams/${exam.id}/media`), [exam.id]);
   const [start, setStart] = useState(1), [busy, setBusy] = useState(''), [crop, setCrop] = useState(null);
+  const [book, setBook] = useState(() => ({ ...BOOK_DEFAULTS, title: exam.name, ...Object.fromEntries(Object.entries(exam.book || {}).filter(([, v]) => v != null)) }));
+  useEffect(() => {
+    setBook({ ...BOOK_DEFAULTS, title: exam.name, ...Object.fromEntries(Object.entries(exam.book || {}).filter(([, v]) => v != null)) });
+  }, [exam.id, exam.book]);
   const T = totalQ(exam), byQ = new Map((media || []).map(m => [m.q, m])), pdf = byQ.get(-1);
+  const gScale = clampScale(book.scale ?? 100, 40, 100);
+  const qScales = book.qScales || {};
+  const saveBook = async nextBook => {
+    setBook(nextBook);
+    try { await api('/exams/' + exam.id, { ...exam, book: nextBook }, 'PUT'); onSaved?.(); }
+    catch (x) { toast(x, 1); }
+  };
+  const setQScale = (qKey, val) => {
+    const nextQs = { ...(book.qScales || {}) };
+    if (val == null || val === gScale) delete nextQs[qKey];
+    else nextQs[qKey] = clampScale(val, 30, 100);
+    saveBook({ ...book, qScales: nextQs });
+  };
   const up = async ev => {
     const fs = [...ev.target.files].sort((a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true })); ev.target.value = '';
     try {
@@ -756,7 +773,11 @@ function Questions({ exam }) {
     try { await api(`/exams/${exam.id}/media`, { q: -1, data: await readData(f) }); toast('Kitapçık PDF\'i yüklendi'); } catch (x) { toast(x, 1); }
     setBusy(''); reload();
   };
-  const del = async m => { await api(`/exams/${exam.id}/media/${m.id}`, undefined, 'DELETE'); reload(); };
+  const del = async m => { await api(`/exams/${exam.id}/media/${m.id}`, undefined, 'DELETE'); toast('Soru görseli silindi'); reload(); };
+  const reorder = async (body, msg) => {
+    try { await api(`/exams/${exam.id}/media/reorder`, body); if (msg) toast(msg); reload(); onSaved?.(); }
+    catch (x) { toast(x, 1); }
+  };
   let qi = 0;
   return html`<div class="stack">
     <div class="card hint stack" style="gap:8px">
@@ -782,9 +803,47 @@ function Questions({ exam }) {
     </div>
     ${crop && html`<${PdfCropper} exam=${exam} src=${crop} start=${start} onUploaded=${n => { setStart(Math.min(T, n + 1)); reload(); }} onClose=${() => { setCrop(null); reload(); }}/>`}
     ${pdf && html`<div class="card row">${ic('file', 22)}<span class="grow">Kitapçık PDF'i yüklü · ${Math.round(pdf.size / 1024)} KB</span><a href=${withT('/api/media/' + pdf.id)} target="_blank">Aç</a><button class="link danger" onClick=${() => del(pdf)}>Sil</button></div>`}
-    ${!media ? html`<${Loading}/>` : exam.sections.map(s => { const st = qi; qi += s.count; return html`<div class="card"><h3>${s.name} <span class="mute small">${Array.from({ length: s.count }, (_, k) => byQ.has(st + k)).filter(Boolean).length}/${s.count}</span></h3>
-      <div class="qthumbs">${Array.from({ length: s.count }, (_, k) => { const m = byQ.get(st + k); return html`<div class=${cls('qthumb', !m && 'none')}><span>${k + 1}</span>
-        ${m ? html`<img src=${withT('/api/media/' + m.id)} alt=${`${s.name} ${k + 1}. soru`} loading="lazy"/><button class="link danger small" onClick=${() => del(m)}>Sil</button>` : html`<button class="link small" onClick=${() => setStart(st + k + 1)}>buradan başla</button>`}</div>`; })}</div></div>`; })}
+    ${!media ? html`<${Loading}/>` : exam.sections.map((s, si) => {
+      const st = qi; qi += s.count;
+      const present = Array.from({ length: s.count }, (_, k) => byQ.has(st + k));
+      const countIn = present.filter(Boolean).length;
+      const lastIdx = present.lastIndexOf(true);
+      const hasGap = countIn > 0 && lastIdx >= countIn;
+      return html`<div class="card">
+        <div class="row" style="margin-bottom:8px">
+          <h3 class="grow" style="margin:0">${s.name} <span class="mute small">${countIn}/${s.count}</span></h3>
+          ${hasGap && html`<button type="button" class="small" onClick=${() => reorder({ action: 'compact', sectionIndex: si }, `${s.name} boşlukları kapatıldı`)}>Boşlukları kapat</button>`}
+        </div>
+        <div class="qthumbs">${Array.from({ length: s.count }, (_, k) => {
+          const qIdx = st + k, m = byQ.get(qIdx);
+          const sc = qScales[qIdx] != null ? clampScale(qScales[qIdx], 30, 100) : gScale;
+          const isCustom = qScales[qIdx] != null;
+          const hasAfter = present.slice(k + 1).some(Boolean);
+          return html`<div class=${cls('qthumb', !m && 'none')}>
+            <div class="qt-top">
+              <span>${k + 1}</span>
+              ${m && html`<span class="qt-mv">
+                <button type="button" disabled=${k === 0} onClick=${() => reorder({ action: 'move', from: qIdx, to: qIdx - 1 })} title="Bir öne taşı (←)">←</button>
+                <button type="button" disabled=${k === s.count - 1} onClick=${() => reorder({ action: 'move', from: qIdx, to: qIdx + 1 })} title="Bir arkaya taşı (→)">→</button>
+              </span>`}
+            </div>
+            ${m ? html`
+              <img src=${withT('/api/media/' + m.id)} alt=${`${s.name} ${k + 1}. soru`} loading="lazy"/>
+              <div class="qt-sz">
+                <button type="button" disabled=${sc <= 30} onClick=${() => setQScale(qIdx, clampScale(sc - 5, 30, 100))} title="Soruyu küçült (−5%)">−</button>
+                <span class=${'mono small' + (isCustom ? ' qt-sz-on' : '')}>%${sc}</span>
+                <button type="button" disabled=${sc >= 100} onClick=${() => setQScale(qIdx, clampScale(sc + 5, 30, 100))} title="Soruyu büyüt (+5%)">+</button>
+                ${isCustom && html`<button type="button" onClick=${() => setQScale(qIdx, null)} title="Genel boyuta sıfırla">↺</button>`}
+              </div>
+              <div class="qt-act">
+                <button class="link danger small" onClick=${() => del(m)} title="Sadece bu görseli sil (yerini boş bırak)">Sil</button>
+                ${hasAfter && html`<button class="link danger small" onClick=${() => reorder({ action: 'deleteShift', q: qIdx }, `${k + 1}. soru silindi, sonrakiler öne kaydırıldı`)} title="Sil ve arkadaki soruları 1 öne çek">Sil & kaydır</button>`}
+              </div>`
+              : html`<button class="link small" onClick=${() => setStart(qIdx + 1)}>buradan başla</button>`}
+          </div>`;
+        })}</div>
+      </div>`;
+    })}
   </div>`;
 }
 
@@ -974,18 +1033,39 @@ function BookletQuestion({ it, onScale }) {
     </div>
   </div>`;
 }
-function BookletPages({ pages, metrics, head, title, orgName, pageNum, totalPages, onScale }) {
+function BookletPages({ pages, metrics, head, title, orgName, pageNum, totalPages, onScale, onPageScale }) {
   const pageStyle = { '--bk-m': metrics.margin + 'mm', '--bk-cols': metrics.cols, '--bk-cgap': metrics.cgap + 'mm', '--bk-qgap': metrics.qgap + 'mm' };
-  return pages.map((p, pi) => html`<div class="bk-page" style=${pageStyle}>
-    ${pi === 0 ? head : html`<div class="bk-rhead"><span>${title}</span><span>${p.secName}</span></div>`}
-    <div class="bk-body">${p.blocks.map(blk => html`<div class="bk-blk" style=${blk.topGap ? { marginTop: blk.topGap + 'mm' } : null}>
-      ${blk.title && html`<h3 class="bk-sec">${blk.title}</h3>`}
-      <div class="bk-grid">${blk.cols.map(col => html`<div class="bk-col">
-        ${col.map(it => html`<${BookletQuestion} key=${it.scaleKey ?? it.q ?? it.n} it=${it} onScale=${onScale}/>`)}
-      </div>`)}</div>
-    </div>`)}</div>
-    ${pageNum !== false && html`<div class="bk-foot"><span>${orgName || ''}</span><span>${pi + 1} / ${totalPages}</span></div>`}
-  </div>`);
+  return pages.map((p, pi) => {
+    const pItems = p.blocks.flatMap(blk => blk.cols.flat());
+    const pKeys = pItems.map(it => it.scaleKey ?? it.q).filter(k => k != null);
+    const scales = pItems.map(it => it.scale ?? 100);
+    const same = scales.length > 0 && scales.every(v => v === scales[0]);
+    const avg = scales.length ? Math.round(scales.reduce((a, b) => a + b, 0) / scales.length) : 100;
+    const anyCustom = pItems.some(it => it.customScale);
+    const minSc = scales.length ? Math.min(...scales) : 100;
+    const maxSc = scales.length ? Math.max(...scales) : 100;
+    return html`<div class="bk-page-wrap">
+      ${onPageScale && pKeys.length > 0 && html`<div class="bk-page-bar noprint">
+        <span class="small"><b>Sayfa ${pi + 1} / ${totalPages}</b>${p.secName ? ` · ${p.secName}` : ''} · ${p.qCount} soru</span>
+        <span class="grow"></span>
+        <span class="small mute">Bu sayfa:</span>
+        <button type="button" class="bk-step" disabled=${maxSc <= 30} onClick=${() => onPageScale(pItems, -5)} title="Bu sayfadaki soruları küçült (−5%)">−</button>
+        <span class="mono small" style="min-width:44px;text-align:center">${same ? `%${avg}` : `~%${avg}`}</span>
+        <button type="button" class="bk-step" disabled=${minSc >= 100} onClick=${() => onPageScale(pItems, +5)} title="Bu sayfadaki soruları büyüt (+5%)">+</button>
+        ${anyCustom && html`<button type="button" class="bk-step" onClick=${() => onPageScale(pItems, null)} title="Bu sayfayı genel boyuta sıfırla">↺</button>`}
+      </div>`}
+      <div class="bk-page" style=${pageStyle}>
+        ${pi === 0 ? head : html`<div class="bk-rhead"><span>${title}</span><span>${p.secName}</span></div>`}
+        <div class="bk-body">${p.blocks.map(blk => html`<div class="bk-blk" style=${blk.topGap ? { marginTop: blk.topGap + 'mm' } : null}>
+          ${blk.title && html`<h3 class="bk-sec">${blk.title}</h3>`}
+          <div class="bk-grid">${blk.cols.map(col => html`<div class="bk-col">
+            ${col.map(it => html`<${BookletQuestion} key=${it.scaleKey ?? it.q ?? it.n} it=${it} onScale=${onScale}/>`)}
+          </div>`)}</div>
+        </div>`)}</div>
+        ${pageNum !== false && html`<div class="bk-foot"><span>${orgName || ''}</span><span>${pi + 1} / ${totalPages}</span></div>`}
+      </div>
+    </div>`;
+  });
 }
 function BookletPrint({ exam, org, media }) {
   const [b, setB] = useState(() => ({ ...BOOK_DEFAULTS, title: exam.name, ...Object.fromEntries(Object.entries(exam.book || {}).filter(([, v]) => v != null)) }));
@@ -998,6 +1078,20 @@ function BookletPrint({ exam, org, media }) {
     const next = { ...(prev.qScales || {}) };
     if (val == null || val === clampScale(prev.scale ?? 100, 40, 100)) delete next[qKey];
     else next[qKey] = clampScale(val, 30, 100);
+    return { ...prev, qScales: next };
+  });
+  const setPageScale = (pItems, delta) => setB(prev => {
+    const base = clampScale(prev.scale ?? 100, 40, 100);
+    const next = { ...(prev.qScales || {}) };
+    for (const it of pItems) {
+      const k = it.scaleKey ?? it.q;
+      if (k == null) continue;
+      if (delta == null) delete next[k];
+      else {
+        const v = clampScale((next[k] ?? base) + delta, 30, 100);
+        if (v === base) delete next[k]; else next[k] = v;
+      }
+    }
     return { ...prev, qScales: next };
   });
   const resetScales = () => setB(prev => ({ ...prev, scale: 100, qScales: {} }));
@@ -1064,7 +1158,7 @@ function BookletPrint({ exam, org, media }) {
       </div>
       <p class="small mute" style="margin:0">${ready ? `${items.length} soru · ${totalPages} sayfa (A4)${b.form ? ' + 1 optik form' : ''} · Önizleme PDF çıktısıyla birebir aynıdır.` : `${items.length} soru ölçülüyor ve sayfalara yerleştiriliyor…`} Soruların üzerine gelip <b>− / +</b> ile veya sağ-alt köşesinden sürükleyerek tek tek boyutlandırabilirsiniz.</p>
     </div>
-    <${BookletPages} pages=${pages} metrics=${metrics} head=${head} title=${titleText} orgName=${org?.name} pageNum=${b.pageNum} totalPages=${totalPages} onScale=${setQScale}/>
+    <${BookletPages} pages=${pages} metrics=${metrics} head=${head} title=${titleText} orgName=${org?.name} pageNum=${b.pageNum} totalPages=${totalPages} onScale=${setQScale} onPageScale=${setPageScale}/>
     ${showKey && html`<div class="bk-page bk-key-page" style=${{ '--bk-m': metrics.margin + 'mm' }}>
       ${head}<h3 class="bk-sec">Cevap anahtarı</h3>
       <div class="bk-key">${keySections.map(s2 => html`<div><b>${s2.name}</b><div class="bk-key-grid">${Array.from({ length: s2.count }, (_, k) => html`<span>${k + 1}. <b>${key[s2.st + k] && key[s2.st + k] !== ' ' ? key[s2.st + k] : '—'}</b></span>`)}</div></div>`)}</div>
@@ -1241,7 +1335,7 @@ function ExamPage({ id, tab, me }) {
     ${tab === 'cevap' && html`<${Answers} exam=${exam}/>`}
     ${tab === 'anahtar' && html`<${KeyEdit} exam=${exam} onSaved=${reload}/>`}
     ${tab === 'form' && html`<${Forms} exam=${exam}/>`}
-    ${tab === 'sorular' && html`<${Questions} exam=${exam}/>`}
+    ${tab === 'sorular' && html`<${Questions} exam=${exam} onSaved=${reload}/>`}
     ${tab === 'ayar' && html`<div class="stack"><${ExamEdit} exam=${exam} onSaved=${reload}/><div class="row"><button onClick=${copy}>${ic('copy')} Sınavı kopyala</button>${me?.branches?.length > 1 && me.org.id === me.home.id && html`<button onClick=${async () => {
       if (!confirm('Bu sınav (dersler, anahtar, kazanımlar, soru görselleri) tüm şubelere kopyalansın mı? Şube sonuçları burada karşılaştırılır.')) return;
       const r = await api(`/exams/${id}/distribute`, {}); toast(r.copied ? `${r.copied} şubeye dağıtıldı` : 'Tüm şubelerde zaten var'); }}>${ic('share')} Şubelere dağıt</button>`}<span class="grow"></span><button class="danger" onClick=${del}>Sınavı sil</button></div></div>`}
@@ -1419,6 +1513,19 @@ function KazanimPrint({ org }) {
     else next[k] = clampScale(v, 30, 100);
     return next;
   });
+  const setPageScale = (pItems, delta) => setQScales(prev => {
+    const next = { ...prev };
+    for (const it of pItems) {
+      const k = it.scaleKey ?? it.q;
+      if (k == null) continue;
+      if (delta == null) delete next[k];
+      else {
+        const v = clampScale((next[k] ?? gScale) + delta, 30, 100);
+        if (v === gScale) delete next[k]; else next[k] = v;
+      }
+    }
+    return next;
+  });
   const { dims } = useImgDims(useMemo(() => rawItems.map(x => x.src), [rawItems]));
   const items = useMemo(() => rawItems.map(x => ({ ...(dims[x.src] ? { ...x, ...dims[x.src] } : x), scaleKey: x.media_id })), [rawItems, dims]);
   const { pages, metrics } = useMemo(() => paginateBooklet(items, {
@@ -1444,7 +1551,7 @@ function KazanimPrint({ org }) {
   const head = html`<div class="bk-head">${org?.logo && html`<img src=${org.logo} alt=""/>`}<div class="grow"><b class="bk-title">${titleText}</b><div class="small">${org?.name} · ${items.length} soru</div></div></div>`;
   const totalPages = pages.length + (s.key !== false ? 1 : 0);
   return html`<div>${bar}<div class="wrap">
-    <${BookletPages} pages=${pages} metrics=${metrics} head=${head} title=${titleText} orgName=${org?.name} pageNum=${true} totalPages=${totalPages} onScale=${setQScale}/>
+    <${BookletPages} pages=${pages} metrics=${metrics} head=${head} title=${titleText} orgName=${org?.name} pageNum=${true} totalPages=${totalPages} onScale=${setQScale} onPageScale=${setPageScale}/>
     ${s.key !== false && html`<div class="bk-page bk-key-page" style=${{ '--bk-m': metrics.margin + 'mm' }}>${head}<h3 class="bk-sec">Cevap anahtarı</h3>
       <div class="bk-key-grid" style="grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px 10px">${items.map(it => html`<span>${it.n}. <b>${it.key === 'X' ? 'İptal' : it.key ? [it.key, ...it.alt].join('/') : '—'}</b><br/><span class="small" style="color:#666">${it.sinav} · ${it.ders} ${it.no}${it.p != null ? ` · başarı %${Math.round(it.p * 100)}` : ''}</span></span>`)}</div>
       <div class="bk-foot"><span>${org?.name || ''}</span><span>${totalPages} / ${totalPages}</span></div></div>`}
