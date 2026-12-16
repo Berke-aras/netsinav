@@ -997,6 +997,14 @@ function stackQuestion(source, cut, figureLeft, size) {
   ctx.drawImage(source,parts[1][0],0,parts[1][1],h,Math.floor((width-fw)/2),h+gap,fw,fh);
   return out;
 }
+// Liste görselleri CORS başlığı olmadan önbelleğe alınabilir.
+// Canvas için ayrı bir önbellek anahtarı kullan.
+function canvasImageURL(src) {
+  const url = new URL(src, document.baseURI);
+  if (url.origin === location.origin || !/^https?:$/.test(url.protocol)) return src;
+  url.searchParams.set('canvas', '1');
+  return url.href;
+}
 function loadImg(u, trim, adjustment) {
   const key = (trim ? 't|' : 'o|') + u + JSON.stringify(adjustment || null);
   if (trimCache.has(key)) return trimCache.get(key);
@@ -1044,7 +1052,7 @@ function loadImg(u, trim, adjustment) {
       } catch { ok([u, base]); }
     };
     im.onerror = () => ok([u, null]);
-    im.src = u;
+    im.src = trim || adjustment ? canvasImageURL(u) : u;
   });
   if (!adjustment) {
     trimCache.set(key, p);
@@ -1209,7 +1217,7 @@ function QuestionCrop({ item, book, apply, close }) {
     <h2>${item.n}. soruyu kırp ve büyüt</h2>
     <p>Metin ve şekil yan yanaysa, şekli metnin altına taşıyarak sütunu koruyabilirsiniz. Çizginin yazı veya şekilden geçmediğini kontrol edin.</p>
     <div class="ns-source">
-      <img crossOrigin="anonymous" src=${original} onLoad=${e=>{try {setSuggestion(suggestSplit(e.target))} catch {setSuggestion(null)}}} onError=${()=>setSuggestion(null)} alt="Kırpma önizlemesi" style=${{clipPath: manual ? 'inset(' + [edges[1],edges[2],edges[3],edges[0]].map(v=>v+'%').join(' ') + ')' : undefined}}/>
+      <img crossOrigin="anonymous" src=${canvasImageURL(original)} onLoad=${e=>{try {setSuggestion(suggestSplit(e.target))} catch {setSuggestion(null)}}} onError=${()=>setSuggestion(null)} alt="Kırpma önizlemesi" style=${{clipPath: manual ? 'inset(' + [edges[1],edges[2],edges[3],edges[0]].map(v=>v+'%').join(' ') + ')' : undefined}}/>
       ${split && html`<i style=${{left:split+'%'}}></i>`}
     </div>
     <div class="row">
