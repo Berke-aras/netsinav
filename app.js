@@ -867,18 +867,19 @@ function Forms({ exam }) {
 }
 
 function PrintView({ exam, org, mode, arg }) {
+  const [canPrint,setCanPrint] = useState(false);
   const [students] = useLoad(() => api('/students'));
   const [rep] = useLoad(() => ['karne', 'rapor'].includes(mode) ? api(`/exams/${exam.id}/report${arg ? '?t=' + arg : ''}`) : Promise.resolve(null), [mode, arg]);
   const [media] = useLoad(() => mode === 'kitapcik' ? api(`/exams/${exam.id}/media`) : Promise.resolve(null), [mode]);
   const [parts, setParts] = useState({ genel: true, ders: true, soru: true, kazanim: true, sube: true, ogrenci: true });
   if (!students || (['karne', 'rapor'].includes(mode) && !rep) || (mode === 'kitapcik' && !media)) return html`<div class="wrap"><${Loading}/></div>`;
   const back = `#/sinav/${exam.id}/${{ karne: 'sonuc', rapor: 'sonuc', kitapcik: 'sorular' }[mode] || 'form'}`;
-  const bar = (label, extra) => html`<div class="top noprint"><a href=${back}>← Geri</a><span class="grow">${label} <span class="small mute">· PDF için yazdırma penceresinde “PDF olarak kaydet”i seçin. Ölçek %100 olmalı.</span></span>${extra}<button class="primary" onClick=${() => print()}>${ic('printer')} Yazdır / PDF</button></div>`;
+  const bar = (label, extra) => html`<div class="top noprint"><a href=${back}>← Geri</a><span class="grow">${label} <span class="small mute">· PDF için yazdırma penceresinde “PDF olarak kaydet”i seçin. Ölçek %100 olmalı.</span></span>${extra}<button class="primary" disabled=${mode === 'kitapcik' && !canPrint} onClick=${() => print()}>${ic('printer')} Yazdır / PDF</button></div>`;
   if (mode === 'karne') return html`<div>${bar(rep.rows.length + ' karne')}<div class="wrap">${rep.rows.map(r => html`<div class="page"><${ExamKarne} exam=${exam} rep=${rep} row=${r} org=${org}/></div>`)}</div></div>`;
   if (mode === 'rapor') return html`<div>${bar('Sınav raporu', html`<span class="row small noprint">${Object.entries({ genel: 'Genel', ders: 'Dersler', soru: 'Sorular', kazanim: 'Kazanımlar', sube: 'Şubeler', ogrenci: 'Öğrenci listesi' }).map(([k, t]) =>
       html`<label class="chk"><input type="checkbox" checked=${parts[k]} onChange=${e => setParts({ ...parts, [k]: e.target.checked })}/>${t}</label>`)}</span>`)}
     <div class="wrap"><${ReportPrint} exam=${exam} rep=${rep} org=${org} parts=${parts}/></div></div>`;
-  if (mode === 'kitapcik') return html`<div>${bar('Soru kitapçığı')}<div class="wrap"><${BookletPrint} exam=${exam} org=${org} media=${media}/></div></div>`;
+  if (mode === 'kitapcik') return html`<div>${bar('Soru kitapçığı')}<div class="wrap"><${BookletPrint} onPrintable=${setCanPrint} exam=${exam} org=${org} media=${media}/></div></div>`;
   let pages;
   const bk = s => exam.booklets > 1 && exam.bookletAssign === 'alt' ? { ...s, booklet: assignBooklet(s.no) } : s;
   if (mode === 'ogrenci') pages = students.filter(s => !arg || [s.grade, s.branch].filter(Boolean).join('/') === decodeURIComponent(arg)).map(s => formSVG(exam, org, bk(s)));
@@ -1045,12 +1046,15 @@ function loadImg(u, trim, adjustment) {
     im.onerror = () => ok([u, null]);
     im.src = u;
   });
-  if (!adjustment) trimCache.set(key, p);
+  if (!adjustment) {
+    trimCache.set(key, p);
+    p.then(([, d]) => { if (!d) trimCache.delete(key); });
+  }
   return p;
 }
 // Görsellerin boyutlarını (ve istenirse boşluğu kırpılmış halini) paralel ölçer
-function useImgDims(urls, trim = false, adjustments = {}) {
-  const sig = urls.join('|') + (trim ? '|T' : '') + JSON.stringify(adjustments);
+function useImgDims(urls, trim = false, adjustments = {}, attempt = 0) {
+  const sig = attempt + ':' + urls.join('|') + (trim ? '|T' : '') + JSON.stringify(adjustments);
   const [st, setSt] = useState({ dims: {}, ready: !urls.length });
   useEffect(() => {
     if (!urls.length) { setSt({ dims: {}, ready: true }); return; }
@@ -1062,11 +1066,11 @@ function useImgDims(urls, trim = false, adjustments = {}) {
       if (dead) { owned.forEach(u => URL.revokeObjectURL(u)); return; }
       const dims = {};
       for (const [u, d] of list) if (d && d.w && d.h) dims[u] = d;
-      setSt({ dims, ready: true });
+      setSt({ dims, ready: true, sig });
     });
     return () => { dead = true; owned.forEach(u => URL.revokeObjectURL(u)); };
   }, [sig]);
-  return st;
+  return urls.length && st.sig !== sig ? {dims:{},ready:false} : st;
 }
 function BookletQuestion({ it, metrics, onScale, onAdjust }) {
   const wrapRef = useRef(), boxRef = useRef();
@@ -1228,7 +1232,7 @@ function QuestionCrop({ item, book, apply, close }) {
     <div class="row"><button onClick=${close}>Vazgeç</button><button class="primary" disabled=${!!split && (pending || !preview?.url)} onClick=${()=>apply(adjustment, zoom)}>Önizlemeye uygula</button></div>
   </section></div>`;
 }
-function BookletPrint({ exam, org, media }) {
+function BookletPrint({ exam, org, media, onPrintable }) {
   const [b, setB] = useState(() => ({ ...BOOK_DEFAULTS, title: exam.name, ...Object.fromEntries(Object.entries(exam.book || {}).filter(([, v]) => v != null)) }));
   const [editing, setEditing] = useState(null);
   const byQ = useMemo(() => new Map(media.map(m => [m.q, m])), [media]);
@@ -1271,8 +1275,18 @@ function BookletPrint({ exam, org, media }) {
     });
     return out;
   }, [exam, byQ]);
+  const absent = useMemo(() => {
+    let q = 0;
+    return exam.sections.map(section => {
+      const numbers = [];
+      for (let n = 1; n <= section.count; n++, q++) if (!byQ.has(q)) numbers.push(n);
+      return numbers.length ? section.name + ' (' + numbers.join(', ') + ')' : '';
+    }).filter(Boolean);
+  }, [exam, byQ]);
+  const [partial, setPartial] = useState(false);
+  const [attempt,retry] = useState(0);
   const { dims, ready } = useImgDims(useMemo(() => rawItems.map(x => x.src), [rawItems]), b.trim !== false,
-    Object.fromEntries(rawItems.filter(it => b.adjustments?.[it.m.id]).map(it => [it.src, b.adjustments[it.m.id]])));
+    Object.fromEntries(rawItems.filter(it => b.adjustments?.[it.m.id]).map(it => [it.src, b.adjustments[it.m.id]])), attempt);
   const items = useMemo(() => rawItems.map(x => dims[x.src] ? { ...x, ...dims[x.src] } : x), [rawItems, dims]);
   const { pages, metrics } = useMemo(() => paginateBooklet(items, {
     cols: b.cols, secCols: b.secCols, per: b.per, margin: b.margin, gap: b.gap, scale: gScale, qScales, secBreak: b.secBreak, pageNum: b.pageNum, hasNote: !!b.note
@@ -1294,7 +1308,47 @@ function BookletPrint({ exam, org, media }) {
   }, [exam, key, rawItems]);
   const showKey = !!(b.key && key.trim());
   const totalPages = pages.length + (showKey ? 1 : 0);
-  return html`<div>
+  const root = useRef(null);
+  const [checked, setChecked] = useState(null);
+  const missing = items.filter(it => !it.w || !it.h);
+  const measured = ready && items.length > 0 && !missing.length;
+  const verified = measured && checked?.pages === pages && checked.titleText === titleText && checked.note === b.note;
+  const printable = verified && !checked.error && (!absent.length || partial);
+  useEffect(() => {
+    if (!measured) return;
+    let dead = false;
+    const box = root.current;
+    const images = [...box.querySelectorAll('.bk-q-box > img, .bk-head img')];
+    const check = async () => {
+      await document.fonts.ready;
+      await Promise.all(images.map(img => img.complete ? null : new Promise(resolve => {
+        img.addEventListener('load', resolve, {once:true});
+        img.addEventListener('error', resolve, {once:true});
+      })));
+      if (dead) return;
+      const bad = images.some(img => !img.naturalWidth) || box.querySelectorAll('.bk-q').length !== items.length;
+      const overflow = [...box.querySelectorAll('.bk-body')].findIndex(body => body.scrollHeight > body.clientHeight + 1 || (body.lastElementChild && body.lastElementChild.getBoundingClientRect().bottom > body.getBoundingClientRect().bottom - 2));
+      const error = bad ? 'Bazı görseller yüklenemedi.' : overflow >= 0 ? (overflow+1) + '. sayfada taşma var. Başlığı kısaltın veya soru boyutunu azaltın.' : '';
+      setChecked({pages,error,titleText,note:b.note});
+    };
+    check();
+    return () => { dead = true; };
+  }, [pages, measured, titleText, b.note, org?.logo]);
+  useEffect(() => { onPrintable?.(printable); }, [printable]);
+  const issue = !ready ? '' : !items.length ? 'Kitapçıkta soru yok.' : missing.length
+    ? 'Yüklenemeyen sorular — ' + missing.map(it => it.secName + ' ' + it.n).join(', ')
+    : verified ? checked.error : '';
+  return html`<div ref=${root} class=${printable ? '' : 'bk-pending'}>
+    ${absent.length > 0 && items.length > 0 && html`<div class="card stack noprint" role="alert">
+      <b>Görseli olmayan sorular kitapçığa alınmadı.</b>
+      <span>${absent.join(' · ')}</span>
+      <span>Tam kitapçık için Sorular ekranından eksikleri yükleyin.</span>
+      <label class="chk"><input type="checkbox" checked=${partial} onChange=${e=>setPartial(e.target.checked)}/> Yalnızca mevcut ${items.length} soruyu yazdırmak istiyorum.</label>
+    </div>`}
+    ${!printable && html`<div class="card stack" role=${issue ? 'alert' : 'status'}>
+      ${issue || (verified ? 'Eksik sorular var. Tam kitapçık yazdırılamıyor.' : 'Sorular ölçülüyor ve sayfa sınırları kontrol ediliyor. Lütfen bekleyin.')}
+      ${issue && html`<button class="noprint" onClick=${()=>retry(v=>v+1)}>Tekrar dene</button>`}
+    </div>`}
     <div class="card stack noprint" style="max-width:210mm;margin:0 auto 16px">
       <div class="fields">
         <label>Kitapçık başlığı<input value=${b.title} onInput=${e => setB({ ...b, title: e.target.value })}/></label>
@@ -1326,7 +1380,7 @@ function BookletPrint({ exam, org, media }) {
         ${(gScale !== 100 || customCount > 0) && html`<button type="button" onClick=${resetScales}>Boyutları sıfırla${customCount ? ` (${customCount})` : ''}</button>`}
         <button class="primary" onClick=${save}>Ayarları kaydet</button>
       </div>
-      <p class="small mute" style="margin:0">${ready ? `${items.length} soru · ${totalPages} sayfa (A4)${b.form ? ' + 1 optik form' : ''} · Önizleme PDF çıktısıyla birebir aynıdır.` : `${items.length} soru ölçülüyor ve sayfalara yerleştiriliyor…`} Soruların üzerine gelip <b>− / +</b> ile veya sağ-alt köşesinden sürükleyerek tek tek boyutlandırabilirsiniz.</p>
+      <p class="small mute" style="margin:0">${verified && !issue ? `${items.length} soru · ${totalPages} sayfa (A4)${b.form ? ' + 1 optik form' : ''} · Sayfa sınırları kontrol edildi.` : `${items.length} soru ölçülüyor ve sayfalara yerleştiriliyor…`} Soruların üzerine gelip <b>− / +</b> ile veya sağ-alt köşesinden sürükleyerek tek tek boyutlandırabilirsiniz.</p>
     </div>
     ${editing && html`<${QuestionCrop} item=${editing} book=${b} close=${()=>setEditing(null)} apply=${(adjustment, zoom)=>{
       setB(prev => {
@@ -1346,13 +1400,13 @@ function BookletPrint({ exam, org, media }) {
       });
       setEditing(null);
     }}/>`}
-    <${BookletPages} onAdjust=${setEditing} pages=${pages} metrics=${metrics} head=${head} title=${titleText} orgName=${org?.name} pageNum=${b.pageNum} totalPages=${totalPages} onScale=${setQScale} onPageScale=${setPageScale}/>
-    ${showKey && html`<div class="bk-page bk-key-page" style=${{ '--bk-m': metrics.margin + 'mm' }}>
+    ${measured && html`<${BookletPages} onAdjust=${setEditing} pages=${pages} metrics=${metrics} head=${head} title=${titleText} orgName=${org?.name} pageNum=${b.pageNum} totalPages=${totalPages} onScale=${setQScale} onPageScale=${setPageScale}/>`}
+    ${measured && showKey && html`<div class="bk-page bk-key-page" style=${{ '--bk-m': metrics.margin + 'mm' }}>
       ${head}<h3 class="bk-sec">Cevap anahtarı</h3>
       <div class="bk-key">${keySections.map(s2 => html`<div><b>${s2.name}</b><div class="bk-key-grid">${Array.from({ length: s2.count }, (_, k) => html`<span>${k + 1}. <b>${key[s2.st + k] && key[s2.st + k] !== ' ' ? key[s2.st + k] : '—'}</b></span>`)}</div></div>`)}</div>
       ${b.pageNum !== false && html`<div class="bk-foot"><span>${org?.name || ''}</span><span>${totalPages} / ${totalPages}</span></div>`}
     </div>`}
-    ${b.form && html`<div dangerouslySetInnerHTML=${{ __html: formSVG(exam, org, null) }}></div>`}
+    ${measured && b.form && html`<div dangerouslySetInnerHTML=${{ __html: formSVG(exam, org, null) }}></div>`}
   </div>`;
 }
 function fillMarks(exam, key) {
