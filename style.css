@@ -284,9 +284,12 @@ h3.row, b.row, h2.row { gap: 8px; display: flex; align-items: center; }
 .bk-blk { flex: none; }
 .bk-sec { margin: 0 0 2.5mm; padding: 1.4mm 3mm; background: #f0f1f4; border-left: 3px solid #1b2340; border-radius: 2px; font-size: 10pt; font-weight: 700; line-height: 1.3; color: #111; }
 .bk-grid { display: grid; grid-template-columns: repeat(var(--bk-cols, 2), minmax(0, 1fr)); column-gap: var(--bk-cgap, 8mm); align-items: start; }
+.bk-grid.full { grid-template-columns: 1fr; }
 .bk-col { display: flex; flex-direction: column; gap: var(--bk-qgap, 5mm); min-width: 0; position: relative; }
 .bk-col + .bk-col::before { content: ''; position: absolute; top: 0; bottom: 0; left: calc(var(--bk-cgap, 8mm) / -2); width: 1px; background: #d4d4d4; }
 .bk-q { display: flex; align-items: flex-start; gap: 1.5mm; min-width: 0; break-inside: avoid; }
+.bk-q.dragging { position: relative; z-index: 10; }
+.bk-q.dragging .bk-q-box { max-width: none; }
 .bk-q > b { flex: 0 0 auto; min-width: 6.5mm; text-align: right; white-space: nowrap; font-size: 9.5pt; line-height: 1.25; padding-top: 1px; font-variant-numeric: tabular-nums; color: #111; }
 .bk-q-wrap { flex: 1 1 0; min-width: 0; }
 .bk-q-box { position: relative; display: block; max-width: 100%; border-radius: 2px; }

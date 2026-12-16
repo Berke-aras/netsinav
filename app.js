@@ -1,5 +1,5 @@
 import { html, render, useState, useEffect, useRef, useMemo } from './vendor/preact-htm.js';
-import { TEMPLATES, fromTemplate, totalQ, score, OPTS, layout, isRight, assignBooklet, PLANS, SHOW_PRICES, BOOK_DEFAULTS, clampScale, paginateBooklet } from './core.js?v=20261216b';
+import { TEMPLATES, fromTemplate, totalQ, score, OPTS, layout, isRight, assignBooklet, PLANS, SHOW_PRICES, BOOK_DEFAULTS, clampScale, paginateBooklet } from './core.js?v=20261216d';
 import { formSVG } from './form.js';
 import { ic } from './icons.js';
 import { Aydinlatma, Sozlesme, OnBilgi, OPERATOR } from './kvkk.js';
@@ -745,7 +745,8 @@ function Questions({ exam, onSaved }) {
     setBook({ ...BOOK_DEFAULTS, title: exam.name, ...Object.fromEntries(Object.entries(exam.book || {}).filter(([, v]) => v != null)) });
   }, [exam.id, exam.book]);
   const T = totalQ(exam), byQ = new Map((media || []).map(m => [m.q, m])), pdf = byQ.get(-1);
-  const gScale = clampScale(book.scale ?? 100, 40, 100);
+  const maxSc = 100;
+  const gScale = clampScale(book.scale ?? 100, 40, maxSc);
   const qScales = book.qScales || {};
   const saveBook = async nextBook => {
     setBook(nextBook);
@@ -755,7 +756,7 @@ function Questions({ exam, onSaved }) {
   const setQScale = (qKey, val) => {
     const nextQs = { ...(book.qScales || {}) };
     if (val == null || val === gScale) delete nextQs[qKey];
-    else nextQs[qKey] = clampScale(val, 30, 100);
+    else nextQs[qKey] = clampScale(val, 30, maxSc);
     saveBook({ ...book, qScales: nextQs });
   };
   const up = async ev => {
@@ -816,7 +817,7 @@ function Questions({ exam, onSaved }) {
         </div>
         <div class="qthumbs">${Array.from({ length: s.count }, (_, k) => {
           const qIdx = st + k, m = byQ.get(qIdx);
-          const sc = qScales[qIdx] != null ? clampScale(qScales[qIdx], 30, 100) : gScale;
+          const sc = qScales[qIdx] != null ? clampScale(qScales[qIdx], 30, maxSc) : gScale;
           const isCustom = qScales[qIdx] != null;
           const hasAfter = present.slice(k + 1).some(Boolean);
           return html`<div class=${cls('qthumb', !m && 'none')}>
@@ -830,9 +831,9 @@ function Questions({ exam, onSaved }) {
             ${m ? html`
               <img src=${withT('/api/media/' + m.id)} alt=${`${s.name} ${k + 1}. soru`} loading="lazy"/>
               <div class="qt-sz">
-                <button type="button" disabled=${sc <= 30} onClick=${() => setQScale(qIdx, clampScale(sc - 5, 30, 100))} title="Soruyu küçült (−5%)">−</button>
+                <button type="button" disabled=${sc <= 30} onClick=${() => setQScale(qIdx, clampScale(sc - 5, 30, maxSc))} title="Soruyu küçült (−5%)">−</button>
                 <span class=${'mono small' + (isCustom ? ' qt-sz-on' : '')}>%${sc}</span>
-                <button type="button" disabled=${sc >= 100} onClick=${() => setQScale(qIdx, clampScale(sc + 5, 30, 100))} title="Soruyu büyüt (+5%)">+</button>
+                <button type="button" disabled=${sc >= maxSc} onClick=${() => setQScale(qIdx, clampScale(sc + 5, 30, maxSc))} title="Soruyu büyüt (+5%)">+</button>
                 ${isCustom && html`<button type="button" onClick=${() => setQScale(qIdx, null)} title="Genel boyuta sıfırla">↺</button>`}
               </div>
               <div class="qt-act">
@@ -950,33 +951,86 @@ function PdfCropper({ exam, src, start, onUploaded, onClose }) {
   </div></div>`;
 }
 // Görsellerin doğal boyutlarını paralel ölçer (kitapçık sayfalama için tek seferde günceller)
-function useImgDims(urls) {
-  const sig = urls.join('|');
+const trimCache = new Map();
+// Soru görselinin etrafındaki gereksiz beyaz boşluğu kırpar (yazılar aynı sütunda daha büyük görünür).
+// Kırpılamazsa (CORS vb.) özgün görsel kullanılır.
+function loadImg(u, trim, adjustment) {
+  const key = (trim ? 't|' : 'o|') + u + JSON.stringify(adjustment || null);
+  if (trimCache.has(key)) return trimCache.get(key);
+  const p = new Promise(ok => {
+    const im = new Image();
+    if (trim || adjustment) im.crossOrigin = 'anonymous';
+    im.onload = () => {
+      const base = { w: im.naturalWidth, h: im.naturalHeight };
+      if ((!trim && !adjustment) || !base.w || !base.h) return ok([u, base.w ? base : null]);
+      try {
+        const c = Object.assign(document.createElement('canvas'), { width: base.w, height: base.h });
+        const x = c.getContext('2d', { willReadFrequently: true });
+        x.fillStyle = '#fff'; x.fillRect(0, 0, base.w, base.h); x.drawImage(im, 0, 0);
+        const d = x.getImageData(0, 0, base.w, base.h).data;
+        let x0 = base.w, y0 = base.h, x1 = -1, y1 = -1;
+        if (adjustment?.edges || !trim) {
+          const [left, top, right, bottom] = adjustment?.edges || [0, 0, 0, 0];
+          x0 = Math.floor(base.w * left / 100); y0 = Math.floor(base.h * top / 100);
+          x1 = base.w - 1 - Math.floor(base.w * right / 100); y1 = base.h - 1 - Math.floor(base.h * bottom / 100);
+        } else for (let y = 0; y < base.h; y++) for (let xx = 0; xx < base.w; xx++) {
+          const i = (y * base.w + xx) * 4;
+          if (d[i] < 235 || d[i + 1] < 235 || d[i + 2] < 235) { if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        }
+        if (x1 < 0) return ok([u, base]);
+        const pad = adjustment?.edges ? 0 : Math.round(Math.max(base.w, base.h) * 0.008) + 3;
+        x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(base.w - 1, x1 + pad); y1 = Math.min(base.h - 1, y1 + pad);
+        const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+        if (!adjustment && cw * ch > base.w * base.h * 0.96) return ok([u, base]);
+        const o = Object.assign(document.createElement('canvas'), { width: cw, height: ch });
+        o.getContext('2d').drawImage(c, x0, y0, cw, ch, 0, 0, cw, ch);
+        if (adjustment?.sharp) {
+          const ctx = o.getContext('2d'), pixels = ctx.getImageData(0, 0, cw, ch);
+          const out = pixels.data, src = new Uint8ClampedArray(out);
+          for (let y = 1; y < ch - 1; y++) for (let x = 1; x < cw - 1; x++) {
+            const pos = (y * cw + x) * 4;
+            for (let channel = 0; channel < 3; channel++) {
+              const i = pos + channel;
+              out[i] = 2 * src[i] - (src[i-4] + src[i+4] + src[i-cw*4] + src[i+cw*4]) / 4;
+            }
+          }
+          ctx.putImageData(pixels, 0, 0);
+        }
+        o.toBlob(bl => ok([u, bl ? { w: cw, h: ch, src: URL.createObjectURL(bl) } : base]), 'image/png');
+      } catch { ok([u, base]); }
+    };
+    im.onerror = () => ok([u, null]);
+    im.src = u;
+  });
+  if (!adjustment) trimCache.set(key, p);
+  return p;
+}
+// Görsellerin boyutlarını (ve istenirse boşluğu kırpılmış halini) paralel ölçer
+function useImgDims(urls, trim = false, adjustments = {}) {
+  const sig = urls.join('|') + (trim ? '|T' : '') + JSON.stringify(adjustments);
   const [st, setSt] = useState({ dims: {}, ready: !urls.length });
   useEffect(() => {
     if (!urls.length) { setSt({ dims: {}, ready: true }); return; }
     let dead = false;
+    const owned = [];
     setSt(prev => ({ dims: prev.dims, ready: false }));
-    Promise.all(urls.map(u => new Promise(ok => {
-      const im = new Image();
-      im.onload = () => ok([u, { w: im.naturalWidth, h: im.naturalHeight }]);
-      im.onerror = () => ok([u, null]);
-      im.src = u;
-    }))).then(list => {
-      if (dead) return;
+    Promise.all(urls.map(u => loadImg(u, trim, adjustments[u]))).then(list => {
+      for (const [u, d] of list) if (adjustments[u] && d?.src) owned.push(d.src);
+      if (dead) { owned.forEach(u => URL.revokeObjectURL(u)); return; }
       const dims = {};
       for (const [u, d] of list) if (d && d.w && d.h) dims[u] = d;
       setSt({ dims, ready: true });
     });
-    return () => { dead = true; };
+    return () => { dead = true; owned.forEach(u => URL.revokeObjectURL(u)); };
   }, [sig]);
   return st;
 }
-function BookletQuestion({ it, onScale }) {
+function BookletQuestion({ it, metrics, onScale, onAdjust }) {
   const wrapRef = useRef(), boxRef = useRef();
   const [drag, setDrag] = useState(null);
   const [edit, setEdit] = useState(null);
   const k = it.scaleKey ?? it.q;
+  const maxSc = 100;
   const sc = drag ?? it.scale ?? 100;
   const startDrag = e => {
     if (!onScale || k == null) return;
@@ -984,13 +1038,16 @@ function BookletQuestion({ it, onScale }) {
     const cw = wrapRef.current?.getBoundingClientRect().width;
     const br = boxRef.current?.getBoundingClientRect();
     if (!cw || !br) return;
+    const unitW = cw;
     const sx = e.clientX, sy = e.clientY, sw = br.width, sh = Math.max(10, br.height);
     let cur = it.scale ?? 100;
+    let exceedsColumn = false;
     setDrag(cur);
     const move = ev => {
       const dx = ev.clientX - sx, dy = ev.clientY - sy;
-      const ratio = Math.abs(dx) >= Math.abs(dy) ? (sw + dx) / cw : (sw * (sh + dy) / sh) / cw;
-      cur = clampScale(ratio * 100, 30, 100);
+      const ratio = Math.abs(dx) >= Math.abs(dy) ? (sw + dx) / unitW : (sw * (sh + dy) / sh) / unitW;
+      exceedsColumn = ratio > 1.02;
+      cur = clampScale(ratio * 100, 30, maxSc);
       setDrag(cur);
     };
     const up = () => {
@@ -998,6 +1055,7 @@ function BookletQuestion({ it, onScale }) {
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
       setDrag(null);
+      if (exceedsColumn && onAdjust) return onAdjust(it);
       if (cur !== (it.scale ?? 100)) onScale(k, cur);
     };
     window.addEventListener('pointermove', move);
@@ -1006,25 +1064,28 @@ function BookletQuestion({ it, onScale }) {
   };
   const commitEdit = () => {
     if (edit == null) return;
-    const v = clampScale(edit, 30, 100);
+    if (+edit > maxSc && onAdjust) { setEdit(null); onAdjust(it); return; }
+    const v = clampScale(edit, 30, maxSc);
     setEdit(null);
     if (v !== (it.scale ?? 100)) onScale(k, v);
   };
+  const boxStyle = { width: Math.min(100, sc) + '%' };
   const imgStyle = it.maxH ? { maxHeight: it.maxH + 'mm', width: 'auto', maxWidth: '100%' } : null;
   return html`<div class=${'bk-q' + (drag != null ? ' dragging' : '') + (it.customScale ? ' custom' : '')}>
     <b>${it.n}.</b>
     <div class="bk-q-wrap" ref=${wrapRef}>
-      <div class="bk-q-box" ref=${boxRef} style=${{ width: sc + '%' }}>
+      <div class="bk-q-box" ref=${boxRef} style=${boxStyle}>
         <img src=${it.src} alt="" style=${imgStyle} draggable="false"/>
         ${onScale && k != null && html`
           <div class="bk-q-ctl noprint">
-            <button type="button" disabled=${sc <= 30} onClick=${() => onScale(k, clampScale(sc - 5, 30, 100))} title="Küçült (−5%)">−</button>
+            <button type="button" disabled=${sc <= 30} onClick=${() => onScale(k, clampScale(sc - 5, 30, maxSc))} title="Küçült (−5%)">−</button>
             ${edit != null
-              ? html`<input type="number" class="bk-q-in" min="30" max="100" value=${edit} autoFocus
+              ? html`<input type="number" class="bk-q-in" min="30" max=${maxSc} value=${edit} autoFocus
                   onInput=${e => setEdit(e.target.value)} onBlur=${commitEdit}
                   onKeyDown=${e => { if (e.key === 'Enter') commitEdit(); else if (e.key === 'Escape') setEdit(null); }}/>`
               : html`<button type="button" class="bk-q-pct" onClick=${() => setEdit(String(sc))} title="Elle yüzde girmek için tıklayın">%${sc}</button>`}
-            <button type="button" disabled=${sc >= 100} onClick=${() => onScale(k, clampScale(sc + 5, 30, 100))} title=${sc >= 100 ? 'Sütun genişliği dolu (%100)' : 'Büyüt (+5%)'}>+</button>
+            <button type="button" disabled=${sc >= maxSc && !onAdjust} onClick=${() => sc >= maxSc && onAdjust ? onAdjust(it) : onScale(k, clampScale(sc + 5, 30, maxSc))} title=${sc >= maxSc ? `Kırpma ve büyütme seçenekleri` : 'Büyüt (+5%)'}>+</button>
+            ${onAdjust && html`<button type="button" onClick=${() => onAdjust(it)}>Kırp / büyüt</button>`}
             ${it.customScale && html`<button type="button" onClick=${() => onScale(k, null)} title="Genel boyuta sıfırla">↺</button>`}
           </div>
           <div class="bk-rz noprint" onPointerDown=${startDrag} title="Sürükleyerek büyüt / küçült"></div>
@@ -1033,8 +1094,9 @@ function BookletQuestion({ it, onScale }) {
     </div>
   </div>`;
 }
-function BookletPages({ pages, metrics, head, title, orgName, pageNum, totalPages, onScale, onPageScale }) {
+function BookletPages({ pages, metrics, head, title, orgName, pageNum, totalPages, onScale, onPageScale, onAdjust }) {
   const pageStyle = { '--bk-m': metrics.margin + 'mm', '--bk-cols': metrics.cols, '--bk-cgap': metrics.cgap + 'mm', '--bk-qgap': metrics.qgap + 'mm' };
+  const maxSc = 100;
   return pages.map((p, pi) => {
     const pItems = p.blocks.flatMap(blk => blk.cols.flat());
     const pKeys = pItems.map(it => it.scaleKey ?? it.q).filter(k => k != null);
@@ -1043,23 +1105,23 @@ function BookletPages({ pages, metrics, head, title, orgName, pageNum, totalPage
     const avg = scales.length ? Math.round(scales.reduce((a, b) => a + b, 0) / scales.length) : 100;
     const anyCustom = pItems.some(it => it.customScale);
     const minSc = scales.length ? Math.min(...scales) : 100;
-    const maxSc = scales.length ? Math.max(...scales) : 100;
+    const maxCur = scales.length ? Math.max(...scales) : 100;
     return html`<div class="bk-page-wrap">
       ${onPageScale && pKeys.length > 0 && html`<div class="bk-page-bar noprint">
         <span class="small"><b>Sayfa ${pi + 1} / ${totalPages}</b>${p.secName ? ` · ${p.secName}` : ''} · ${p.qCount} soru</span>
         <span class="grow"></span>
         <span class="small mute">Bu sayfa:</span>
-        <button type="button" class="bk-step" disabled=${maxSc <= 30} onClick=${() => onPageScale(pItems, -5)} title="Bu sayfadaki soruları küçült (−5%)">−</button>
+        <button type="button" class="bk-step" disabled=${maxCur <= 30} onClick=${() => onPageScale(pItems, -5)} title="Bu sayfadaki soruları küçült (−5%)">−</button>
         <span class="mono small" style="min-width:44px;text-align:center">${same ? `%${avg}` : `~%${avg}`}</span>
-        <button type="button" class="bk-step" disabled=${minSc >= 100} onClick=${() => onPageScale(pItems, +5)} title="Bu sayfadaki soruları büyüt (+5%)">+</button>
+        <button type="button" class="bk-step" disabled=${minSc >= maxSc} onClick=${() => onPageScale(pItems, +5)} title="Bu sayfadaki soruları büyüt (+5%)">+</button>
         ${anyCustom && html`<button type="button" class="bk-step" onClick=${() => onPageScale(pItems, null)} title="Bu sayfayı genel boyuta sıfırla">↺</button>`}
       </div>`}
       <div class="bk-page" style=${pageStyle}>
         ${pi === 0 ? head : html`<div class="bk-rhead"><span>${title}</span><span>${p.secName}</span></div>`}
         <div class="bk-body">${p.blocks.map(blk => html`<div class="bk-blk" style=${blk.topGap ? { marginTop: blk.topGap + 'mm' } : null}>
           ${blk.title && html`<h3 class="bk-sec">${blk.title}</h3>`}
-          <div class="bk-grid">${blk.cols.map(col => html`<div class="bk-col">
-            ${col.map(it => html`<${BookletQuestion} key=${it.scaleKey ?? it.q ?? it.n} it=${it} onScale=${onScale}/>`)}
+          <div class="bk-grid" style=${{ '--bk-cols': p.cols, '--bk-cgap': p.cgap + 'mm' }}>${blk.cols.map(col => html`<div class="bk-col">
+            ${col.map(it => html`<${BookletQuestion} key=${it.scaleKey ?? it.q ?? it.n} it=${it} metrics=${metrics} onScale=${onScale} onAdjust=${onAdjust}/>`)}
           </div>`)}</div>
         </div>`)}</div>
         ${pageNum !== false && html`<div class="bk-foot"><span>${orgName || ''}</span><span>${pi + 1} / ${totalPages}</span></div>`}
@@ -1067,28 +1129,52 @@ function BookletPages({ pages, metrics, head, title, orgName, pageNum, totalPage
     </div>`;
   });
 }
+function QuestionCrop({ item, book, apply, close }) {
+  const original = withT('/api/media/' + item.m.id);
+  const existing = book.adjustments?.[item.m.id] || {};
+  const [edges, setEdges] = useState(existing.edges || [0, 0, 0, 0]);
+  const [manual, setManual] = useState(!!existing.edges);
+  const [sharp, setSharp] = useState(!!existing.sharp);
+  const [zoom, setZoom] = useState(100);
+  const cols = book.secCols?.[item.si] || book.cols;
+  const change = (i, value) => setEdges(prev => prev.map((v, j) => i === j ? Math.min(value, 95 - prev[(i + 2) % 4]) : v));
+  return html`<div class="modal noprint"><section role="dialog" aria-label="Soruyu kırp ve büyüt" class="card stack cropper">
+    <h2>${item.n}. soruyu kırp ve büyüt</h2>
+    <p>Sütunu koruyarak büyütmek için önce görselin çevresindeki boşluğu kırpın.</p>
+    <img src=${original} alt="Kırpma önizlemesi" style=${{maxWidth:'100%', maxHeight:'32vh', alignSelf:'center', clipPath: manual ? 'inset(' + [edges[1],edges[2],edges[3],edges[0]].map(v=>v+'%').join(' ') + ')' : undefined}}/>
+    <label><input type="checkbox" checked=${manual} onChange=${e=>setManual(e.target.checked)}/> Kenarları elle kırp</label>
+    ${manual && html`<div class="fields">${['Sol','Üst','Sağ','Alt'].map((name,i)=>html`<label>${name} %${edges[i]}<input type="range" min="0" max="95" value=${edges[i]} onInput=${e=>change(i,+e.target.value)}/></label>`)}</div>`}
+    <label><input type="checkbox" checked=${sharp} onChange=${e=>setSharp(e.target.checked)}/> Yazı kenarlarını netleştir</label>
+    ${cols > 1 && html`<label>Daha büyük baskı<select value=${zoom} onChange=${e=>setZoom(+e.target.value)}><option value="100">Sütunu koru</option><option value="150">%150 — bu dersi tek sütuna geçir</option><option value="200">%200 — bu dersi tek sütuna geçir</option></select></label>`}
+    <div class="row"><button onClick=${close}>Vazgeç</button><button class="primary" onClick=${()=>apply({ ...(manual ? {edges} : {}), ...(sharp ? {sharp:true} : {}) }, zoom)}>Önizlemeye uygula</button></div>
+  </section></div>`;
+}
 function BookletPrint({ exam, org, media }) {
   const [b, setB] = useState(() => ({ ...BOOK_DEFAULTS, title: exam.name, ...Object.fromEntries(Object.entries(exam.book || {}).filter(([, v]) => v != null)) }));
+  const [editing, setEditing] = useState(null);
   const byQ = useMemo(() => new Map(media.map(m => [m.q, m])), [media]);
-  const gScale = clampScale(b.scale ?? 100, 40, 100);
+  const maxSc = 100;
+  const gScale = clampScale(b.scale ?? 100, 40, maxSc);
   const qScales = b.qScales || {};
   const customCount = Object.keys(qScales).length;
   const setGScale = v => setB(prev => ({ ...prev, scale: clampScale(v, 40, 100) }));
   const setQScale = (qKey, val) => setB(prev => {
+    const mx = 100;
     const next = { ...(prev.qScales || {}) };
-    if (val == null || val === clampScale(prev.scale ?? 100, 40, 100)) delete next[qKey];
-    else next[qKey] = clampScale(val, 30, 100);
+    if (val == null || val === clampScale(prev.scale ?? 100, 40, mx)) delete next[qKey];
+    else next[qKey] = clampScale(val, 30, mx);
     return { ...prev, qScales: next };
   });
   const setPageScale = (pItems, delta) => setB(prev => {
-    const base = clampScale(prev.scale ?? 100, 40, 100);
+    const mx = 100;
+    const base = clampScale(prev.scale ?? 100, 40, mx);
     const next = { ...(prev.qScales || {}) };
     for (const it of pItems) {
       const k = it.scaleKey ?? it.q;
       if (k == null) continue;
       if (delta == null) delete next[k];
       else {
-        const v = clampScale((next[k] ?? base) + delta, 30, 100);
+        const v = clampScale((next[k] ?? base) + delta, 30, mx);
         if (v === base) delete next[k]; else next[k] = v;
       }
     }
@@ -1106,11 +1192,12 @@ function BookletPrint({ exam, org, media }) {
     });
     return out;
   }, [exam, byQ]);
-  const { dims, ready } = useImgDims(useMemo(() => rawItems.map(x => x.src), [rawItems]));
+  const { dims, ready } = useImgDims(useMemo(() => rawItems.map(x => x.src), [rawItems]), b.trim !== false,
+    Object.fromEntries(rawItems.filter(it => b.adjustments?.[it.m.id]).map(it => [it.src, b.adjustments[it.m.id]])));
   const items = useMemo(() => rawItems.map(x => dims[x.src] ? { ...x, ...dims[x.src] } : x), [rawItems, dims]);
   const { pages, metrics } = useMemo(() => paginateBooklet(items, {
-    cols: b.cols, per: b.per, margin: b.margin, gap: b.gap, scale: gScale, qScales, secBreak: b.secBreak, pageNum: b.pageNum, hasNote: !!b.note
-  }), [items, b.cols, b.per, b.margin, b.gap, gScale, qScales, b.secBreak, b.pageNum, b.note]);
+    cols: b.cols, secCols: b.secCols, per: b.per, margin: b.margin, gap: b.gap, scale: gScale, qScales, secBreak: b.secBreak, pageNum: b.pageNum, hasNote: !!b.note
+  }), [items, b.cols, b.secCols, b.per, b.margin, b.gap, gScale, qScales, b.secBreak, b.pageNum, b.note]);
   const titleText = b.title || exam.name;
   const head = html`<div class="bk-head">${org?.logo && html`<img src=${org.logo} alt=""/>`}<div class="grow"><b class="bk-title">${titleText}</b><div class="small">${org?.name}${exam.date ? ' · ' + exam.date : ''}</div>
     ${b.note && html`<div class="bk-note">${b.note}</div>`}</div></div>`;
@@ -1139,15 +1226,19 @@ function BookletPrint({ exam, org, media }) {
         <label>Soru boyutu
           <div class="bk-scale-bar">
             <button type="button" class="bk-step" disabled=${gScale <= 40} onClick=${() => setGScale(gScale - 5)} aria-label="Tüm soruları küçült">−</button>
-            <input type="range" min="40" max="100" step="5" value=${gScale} onInput=${e => setGScale(+e.target.value)}/>
-            <button type="button" class="bk-step" disabled=${gScale >= 100} onClick=${() => setGScale(gScale + 5)} aria-label="Tüm soruları büyüt">+</button>
-            <input type="number" class="bk-pct" min="40" max="100" value=${gScale} onChange=${e => setGScale(+e.target.value)} aria-label="Soru boyutu yüzde"/>
+            <input type="range" min="40" max=${maxSc} step="5" value=${gScale} onInput=${e => setGScale(+e.target.value)}/>
+            <button type="button" class="bk-step" disabled=${gScale >= maxSc} onClick=${() => setGScale(gScale + 5)} aria-label="Tüm soruları büyüt">+</button>
+            <input type="number" class="bk-pct" min="40" max=${maxSc} value=${gScale} onChange=${e => setGScale(+e.target.value)} aria-label="Soru boyutu yüzde"/>
             <span class="small mute">%</span>
           </div>
         </label>
       </div>
+      <div class="bk-seccols"><span class="small mute">Ders bazında sütun (bir ders kendi sayfalarında hep aynı düzende kalır):</span>
+        ${exam.sections.map((s2, si) => rawItems.some(x => x.si === si) && html`<label class="small">${s2.name}
+          <select value=${(b.secCols || {})[si] || 0} onChange=${e => setB(prev => { const n = { ...(prev.secCols || {}) }; if (+e.target.value) n[si] = +e.target.value; else delete n[si]; return { ...prev, secCols: n }; })}><option value="0">Genel (${b.cols} sütun)</option><option value="1">Tek sütun</option><option value="2">İki sütun</option><option value="3">Üç sütun</option></select></label>`)}</div>
       <label>Açıklama <span class="mute">(ör. “Süre 75 dakikadır. Her soru 1 puandır.”)</span><input value=${b.note} onInput=${e => setB({ ...b, note: e.target.value })}/></label>
       <div class="row">
+        <label class="chk"><input type="checkbox" checked=${b.trim !== false} onChange=${e => setB({ ...b, trim: e.target.checked })}/> Soru çevresindeki boş beyazlığı kırp (yazılar büyür)</label>
         <label class="chk"><input type="checkbox" checked=${b.secBreak !== false} onChange=${e => setB({ ...b, secBreak: e.target.checked })}/> Her ders yeni sayfada başlasın</label>
         <label class="chk"><input type="checkbox" checked=${b.pageNum !== false} onChange=${e => setB({ ...b, pageNum: e.target.checked })}/> Sayfa numarası</label>
         <label class="chk"><input type="checkbox" checked=${b.key} onChange=${e => setB({ ...b, key: e.target.checked })}/> Sona cevap anahtarı ekle</label>
@@ -1158,7 +1249,25 @@ function BookletPrint({ exam, org, media }) {
       </div>
       <p class="small mute" style="margin:0">${ready ? `${items.length} soru · ${totalPages} sayfa (A4)${b.form ? ' + 1 optik form' : ''} · Önizleme PDF çıktısıyla birebir aynıdır.` : `${items.length} soru ölçülüyor ve sayfalara yerleştiriliyor…`} Soruların üzerine gelip <b>− / +</b> ile veya sağ-alt köşesinden sürükleyerek tek tek boyutlandırabilirsiniz.</p>
     </div>
-    <${BookletPages} pages=${pages} metrics=${metrics} head=${head} title=${titleText} orgName=${org?.name} pageNum=${b.pageNum} totalPages=${totalPages} onScale=${setQScale} onPageScale=${setPageScale}/>
+    ${editing && html`<${QuestionCrop} item=${editing} book=${b} close=${()=>setEditing(null)} apply=${(adjustment, zoom)=>{
+      setB(prev => {
+        const adjustments = { ...prev.adjustments };
+        if (Object.keys(adjustment).length) adjustments[editing.m.id] = adjustment;
+        else delete adjustments[editing.m.id];
+        if (zoom === 100) return {...prev, adjustments};
+        const cols = prev.secCols?.[editing.si] || prev.cols;
+        const content = 210 - 2 * ({dar:10, normal:13, genis:17}[prev.margin] || 13);
+        const oldWidth = (content - (cols - 1) * (cols === 3 ? 6 : 8)) / cols - 8;
+        const qScales = {...prev.qScales};
+        for (const it of rawItems.filter(it=>it.si === editing.si)) {
+          const scale = it.q === editing.q ? zoom : (qScales[it.q] ?? prev.scale ?? 100);
+          qScales[it.q] = clampScale(scale * oldWidth / (content - 8), 30, 100);
+        }
+        return {...prev, adjustments, secCols:{...prev.secCols,[editing.si]:1}, qScales};
+      });
+      setEditing(null);
+    }}/>`}
+    <${BookletPages} onAdjust=${setEditing} pages=${pages} metrics=${metrics} head=${head} title=${titleText} orgName=${org?.name} pageNum=${b.pageNum} totalPages=${totalPages} onScale=${setQScale} onPageScale=${setPageScale}/>
     ${showKey && html`<div class="bk-page bk-key-page" style=${{ '--bk-m': metrics.margin + 'mm' }}>
       ${head}<h3 class="bk-sec">Cevap anahtarı</h3>
       <div class="bk-key">${keySections.map(s2 => html`<div><b>${s2.name}</b><div class="bk-key-grid">${Array.from({ length: s2.count }, (_, k) => html`<span>${k + 1}. <b>${key[s2.st + k] && key[s2.st + k] !== ' ' ? key[s2.st + k] : '—'}</b></span>`)}</div></div>`)}</div>
@@ -1505,12 +1614,13 @@ function KazanimPrint({ org }) {
     if (s.max > 0) { const take = groups.map(() => 0); for (let n = 0, gi = 0; n < s.max && take.some((t, i) => t < groups[i].length); gi = (gi + 1) % groups.length) if (take[gi] < groups[gi].length) { take[gi]++; n++; } groups.forEach((g, i) => g.splice(take[i])); }
     return groups.flat().map((x, i) => ({ ...x, n: i + 1, secKey: kNorm(x.kazanim), secName: x.kazanim, src: withT('/api/media/' + x.media_id) }));
   }, [qs, s]);
+  const maxSc = 100;
   const [gScale, setGScale] = useState(100);
   const [qScales, setQScales] = useState({});
   const setQScale = (k, v) => setQScales(prev => {
     const next = { ...prev };
     if (v == null || v === gScale) delete next[k];
-    else next[k] = clampScale(v, 30, 100);
+    else next[k] = clampScale(v, 30, maxSc);
     return next;
   });
   const setPageScale = (pItems, delta) => setQScales(prev => {
@@ -1520,13 +1630,13 @@ function KazanimPrint({ org }) {
       if (k == null) continue;
       if (delta == null) delete next[k];
       else {
-        const v = clampScale((next[k] ?? gScale) + delta, 30, 100);
+        const v = clampScale((next[k] ?? gScale) + delta, 30, maxSc);
         if (v === gScale) delete next[k]; else next[k] = v;
       }
     }
     return next;
   });
-  const { dims } = useImgDims(useMemo(() => rawItems.map(x => x.src), [rawItems]));
+  const { dims } = useImgDims(useMemo(() => rawItems.map(x => x.src), [rawItems]), true);
   const items = useMemo(() => rawItems.map(x => ({ ...(dims[x.src] ? { ...x, ...dims[x.src] } : x), scaleKey: x.media_id })), [rawItems, dims]);
   const { pages, metrics } = useMemo(() => paginateBooklet(items, {
     cols: s.cols || 2, per: s.per || 0, margin: 'normal', gap: 'normal', scale: gScale, qScales, secBreak: false, pageNum: true, hasNote: false
@@ -1540,9 +1650,9 @@ function KazanimPrint({ org }) {
   };
   const bar = html`<div class="top noprint"><a href="#/kazanim-kitapcik">← Geri</a><span class="grow">Kazanım kitapçığı · ${items.length} soru <span class="small mute">· PDF için yazdırma penceresinde “PDF olarak kaydet”i seçin. Ölçek %100 olmalı.</span></span>
     <span class="bk-scale-bar" style="width:auto">
-      <button type="button" class="bk-step" disabled=${gScale <= 40} onClick=${() => setGScale(clampScale(gScale - 5, 40, 100))} title="Tüm soruları küçült">−</button>
+      <button type="button" class="bk-step" disabled=${gScale <= 40} onClick=${() => setGScale(clampScale(gScale - 5, 40, maxSc))} title="Tüm soruları küçült">−</button>
       <span class="small mono" style="min-width:38px;text-align:center">%${gScale}</span>
-      <button type="button" class="bk-step" disabled=${gScale >= 100} onClick=${() => setGScale(clampScale(gScale + 5, 40, 100))} title="Tüm soruları büyüt">+</button>
+      <button type="button" class="bk-step" disabled=${gScale >= maxSc} onClick=${() => setGScale(clampScale(gScale + 5, 40, maxSc))} title="Tüm soruları büyüt">+</button>
     </span>
     ${items.length > 0 && html`<button onClick=${() => setGive({ title: kkTitle(s), online: true, duration: Math.max(10, Math.round(items.length * 1.5)) })}>${ic('monitor')} Online sınav olarak ver</button>`}
     <button class="primary" onClick=${() => print()}>${ic('printer')} Yazdır / PDF</button></div>`;
