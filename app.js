@@ -954,6 +954,48 @@ function PdfCropper({ exam, src, start, onUploaded, onClose }) {
 const trimCache = new Map();
 // Soru görselinin etrafındaki gereksiz beyaz boşluğu kırpar (yazılar aynı sütunda daha büyük görünür).
 // Kırpılamazsa (CORS vb.) özgün görsel kullanılır.
+// Yalnızca boş dikey koridor öner. Sözcükleri OCR ile yeniden yazma.
+function suggestSplit(im) {
+  const w = im.naturalWidth, h = im.naturalHeight;
+  if (w < 1.6*h) return null;
+  const c = Object.assign(document.createElement('canvas'), {width:w,height:h});
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = 'white'; ctx.fillRect(0,0,w,h); ctx.drawImage(im,0,0);
+  const data = ctx.getImageData(0,0,w,h).data;
+  const ink = new Uint32Array(w);
+  for (let i=0; i<w*h; i++) if (Math.min(data[4*i],data[4*i+1],data[4*i+2]) < 195) ink[i%w]++;
+  let best = w*.017, split = null;
+  for (let x=0; x<w;) {
+    if (ink[x]) { x++; continue; }
+    const start=x;
+    while (x<w && !ink[x]) x++;
+    const mid=(x+start)/2;
+    if (x-start <= best || mid<w*.19 || mid>w*.81 || Math.abs(mid/w-.5)<.06) continue;
+    const solid = part => part.filter(v=>v>0).length > w*.09 && part.some(v=>v>h*.06);
+    if (solid(ink.slice(0,start)) && solid(ink.slice(x))) {
+      best=x-start; split=Math.round(mid*1000/w)/10;
+    }
+  }
+  return split;
+}
+
+// İki bölge ortak sınırı paylaşır. Her piksel bir kez alınır.
+function stackQuestion(source, cut, figureLeft, size) {
+  const {width:w,height:h}=source;
+  if (cut<1 || cut>=w) throw Error('Ayırma çizgisi kırpılan alanın dışında');
+  const parts=[[0,cut],[cut,w-cut]];
+  if (figureLeft) parts.reverse();
+  const width=parts[0][1], fw=Math.round(width*size/100);
+  const fh=Math.round(h*fw/parts[1][1]), gap=Math.ceil(width*.025);
+  if (!fw || !fh || h+gap+fh>16384 || width*(h+gap+fh)>24000000) throw Error('Boyut sınırı');
+  const out=Object.assign(document.createElement('canvas'),{width,height:h+gap+fh});
+  const ctx=out.getContext('2d');
+  ctx.fillStyle='#fff'; ctx.fillRect(0,0,width,out.height);
+  ctx.imageSmoothingQuality='high';
+  ctx.drawImage(source,parts[0][0],0,width,h,0,0,width,h);
+  ctx.drawImage(source,parts[1][0],0,parts[1][1],h,Math.floor((width-fw)/2),h+gap,fw,fh);
+  return out;
+}
 function loadImg(u, trim, adjustment) {
   const key = (trim ? 't|' : 'o|') + u + JSON.stringify(adjustment || null);
   if (trimCache.has(key)) return trimCache.get(key);
@@ -996,7 +1038,8 @@ function loadImg(u, trim, adjustment) {
           }
           ctx.putImageData(pixels, 0, 0);
         }
-        o.toBlob(bl => ok([u, bl ? { w: cw, h: ch, src: URL.createObjectURL(bl) } : base]), 'image/png');
+        const output = adjustment?.split ? stackQuestion(o, Math.round(base.w*adjustment.split/100)-x0, adjustment.figureLeft, adjustment.size) : o;
+        output.toBlob(bl => ok([u, bl ? { w: output.width, h: output.height, src: URL.createObjectURL(bl) } : base]), 'image/png');
       } catch { ok([u, base]); }
     };
     im.onerror = () => ok([u, null]);
@@ -1085,7 +1128,7 @@ function BookletQuestion({ it, metrics, onScale, onAdjust }) {
                   onKeyDown=${e => { if (e.key === 'Enter') commitEdit(); else if (e.key === 'Escape') setEdit(null); }}/>`
               : html`<button type="button" class="bk-q-pct" onClick=${() => setEdit(String(sc))} title="Elle yüzde girmek için tıklayın">%${sc}</button>`}
             <button type="button" disabled=${sc >= maxSc && !onAdjust} onClick=${() => sc >= maxSc && onAdjust ? onAdjust(it) : onScale(k, clampScale(sc + 5, 30, maxSc))} title=${sc >= maxSc ? `Kırpma ve büyütme seçenekleri` : 'Büyüt (+5%)'}>+</button>
-            ${onAdjust && html`<button type="button" onClick=${() => onAdjust(it)}>Kırp / büyüt</button>`}
+            ${onAdjust && html`<button type="button" onClick=${() => onAdjust(it)}>Akıllı büyüt</button>`}
             ${it.customScale && html`<button type="button" onClick=${() => onScale(k, null)} title="Genel boyuta sıfırla">↺</button>`}
           </div>
           <div class="bk-rz noprint" onPointerDown=${startDrag} title="Sürükleyerek büyüt / küçült"></div>
@@ -1136,17 +1179,53 @@ function QuestionCrop({ item, book, apply, close }) {
   const [manual, setManual] = useState(!!existing.edges);
   const [sharp, setSharp] = useState(!!existing.sharp);
   const [zoom, setZoom] = useState(100);
+  const [split,setSplit] = useState(existing.split || null);
+  const [suggestion,setSuggestion] = useState(undefined);
+  const [figureLeft,setLeft] = useState(!!existing.figureLeft);
+  const [size,setSize] = useState(existing.size || 60);
+  const adjustment = { ...(manual ? {edges} : {}), ...(sharp ? {sharp:true} : {}), ...(split ? {split,figureLeft,size} : {}) };
+  const [preview,setPreview] = useState(null);
+  const signature=JSON.stringify(adjustment);
+  useEffect(()=>{
+    if (!split) return;
+    let stopped=false, url;
+    const timer=setTimeout(async()=>{
+      const [,result]=await loadImg(original,book.trim!==false,adjustment);
+      url=result?.src;
+      if (stopped) { if(url) URL.revokeObjectURL(url); return; }
+      setPreview({signature,url});
+    },120);
+    return ()=>{ stopped=true; clearTimeout(timer); if(url) URL.revokeObjectURL(url); };
+  },[signature]);
+  const pending = split && preview?.signature!==signature;
+  const suggest=()=>{ setSplit(suggestion || 65); setLeft(!!suggestion && suggestion<50); };
   const cols = book.secCols?.[item.si] || book.cols;
   const change = (i, value) => setEdges(prev => prev.map((v, j) => i === j ? Math.min(value, 95 - prev[(i + 2) % 4]) : v));
   return html`<div class="modal noprint"><section role="dialog" aria-label="Soruyu kırp ve büyüt" class="card stack cropper">
     <h2>${item.n}. soruyu kırp ve büyüt</h2>
-    <p>Sütunu koruyarak büyütmek için önce görselin çevresindeki boşluğu kırpın.</p>
-    <img src=${original} alt="Kırpma önizlemesi" style=${{maxWidth:'100%', maxHeight:'32vh', alignSelf:'center', clipPath: manual ? 'inset(' + [edges[1],edges[2],edges[3],edges[0]].map(v=>v+'%').join(' ') + ')' : undefined}}/>
+    <p>Metin ve şekil yan yanaysa, şekli metnin altına taşıyarak sütunu koruyabilirsiniz. Çizginin yazı veya şekilden geçmediğini kontrol edin.</p>
+    <div class="ns-source">
+      <img crossOrigin="anonymous" src=${original} onLoad=${e=>{try {setSuggestion(suggestSplit(e.target))} catch {setSuggestion(null)}}} onError=${()=>setSuggestion(null)} alt="Kırpma önizlemesi" style=${{clipPath: manual ? 'inset(' + [edges[1],edges[2],edges[3],edges[0]].map(v=>v+'%').join(' ') + ')' : undefined}}/>
+      ${split && html`<i style=${{left:split+'%'}}></i>`}
+    </div>
+    <div class="row">
+      <button class="primary" disabled=${suggestion===undefined} onClick=${suggest}>${suggestion ? 'Akıllı büyüt' : 'Elle ayır'}</button>
+      ${split && html`<button onClick=${()=>{setSplit(null);setPreview(null)}}>Ayırmayı kaldır</button>`}
+      ${suggestion===null && html`<small>Belirgin bir boşluk bulunamadı. Yalnızca yan yana bölümler varsa elle ayırın.</small>`}
+    </div>
+    ${split && html`<div class="stack">
+      <div class="fields">
+        <label>Ayırma çizgisi %${split}<input type="range" min="10" max="90" step="0.1" value=${split} onInput=${e=>setSplit(+e.target.value)}/></label>
+        <label>Şekil genişliği %${size}<input type="range" min="25" max="100" value=${size} onInput=${e=>setSize(+e.target.value)}/></label>
+        <label><input type="checkbox" checked=${figureLeft} onChange=${e=>setLeft(e.target.checked)}/> Şekil solda</label>
+      </div>
+      ${pending ? 'Hazırlanıyor…' : preview?.url ? html`<img class="ns-result" src=${preview.url} alt="Baskı için alt alta yerleşim"/>` : 'Yerleşim oluşturulamadı. Çizgiyi veya kırpmayı değiştirin.'}
+    </div>`}
     <label><input type="checkbox" checked=${manual} onChange=${e=>setManual(e.target.checked)}/> Kenarları elle kırp</label>
     ${manual && html`<div class="fields">${['Sol','Üst','Sağ','Alt'].map((name,i)=>html`<label>${name} %${edges[i]}<input type="range" min="0" max="95" value=${edges[i]} onInput=${e=>change(i,+e.target.value)}/></label>`)}</div>`}
     <label><input type="checkbox" checked=${sharp} onChange=${e=>setSharp(e.target.checked)}/> Yazı kenarlarını netleştir</label>
     ${cols > 1 && html`<label>Daha büyük baskı<select value=${zoom} onChange=${e=>setZoom(+e.target.value)}><option value="100">Sütunu koru</option><option value="150">%150 — bu dersi tek sütuna geçir</option><option value="200">%200 — bu dersi tek sütuna geçir</option></select></label>`}
-    <div class="row"><button onClick=${close}>Vazgeç</button><button class="primary" onClick=${()=>apply({ ...(manual ? {edges} : {}), ...(sharp ? {sharp:true} : {}) }, zoom)}>Önizlemeye uygula</button></div>
+    <div class="row"><button onClick=${close}>Vazgeç</button><button class="primary" disabled=${!!split && (pending || !preview?.url)} onClick=${()=>apply(adjustment, zoom)}>Önizlemeye uygula</button></div>
   </section></div>`;
 }
 function BookletPrint({ exam, org, media }) {
