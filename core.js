@@ -256,7 +256,8 @@ export const parseQr = t => { const m = /^NS:(\d+):(\d+)$/.exec(t || ''); return
 // ---------- Kitapçık A4 sayfalama motoru ----------
 export const BOOK_MARGINS = { dar: 10, normal: 13, genis: 17 };
 export const BOOK_GAPS = { siki: 3, normal: 5, ferah: 8 };
-export const BOOK_DEFAULTS = { cols: 2, per: 0, margin: 'normal', gap: 'normal', secBreak: true, pageNum: true, title: '', note: '', key: true, form: false };
+export const BOOK_DEFAULTS = { cols: 2, per: 0, margin: 'normal', gap: 'normal', scale: 100, qScales: {}, secBreak: true, pageNum: true, title: '', note: '', key: true, form: false };
+export const clampScale = (v, min = 30, max = 100) => Math.max(min, Math.min(max, Math.round(+v || 100)));
 
 // Sırayı koruyarak soruları `cols` sütuna en düşük toplam yükseklikle böler (sürekli akışta sonraki derse yer açar)
 function balanceColumns(items, cols, qgap, rawH) {
@@ -290,6 +291,8 @@ export function paginateBooklet(items, opts = {}) {
   const per = Math.max(0, +opts.per | 0);
   const margin = BOOK_MARGINS[opts.margin] ?? BOOK_MARGINS.normal;
   const qgap = BOOK_GAPS[opts.gap] ?? BOOK_GAPS.normal;
+  const gScale = clampScale(opts.scale ?? 100, 40, 100);
+  const qScales = opts.qScales && typeof opts.qScales === 'object' ? opts.qScales : null;
   const cgap = cols === 3 ? 6 : 8;
   const secBreak = opts.secBreak !== false;
   const pageNum = opts.pageNum !== false;
@@ -302,7 +305,19 @@ export function paginateBooklet(items, opts = {}) {
   const safe = 3;
   const colW = (contentW - (cols - 1) * cgap) / cols;
   const imgW = Math.max(20, colW - 8);
-  const rawH = it => Math.max(10, it.w > 0 && it.h > 0 ? imgW * (it.h / it.w) : imgW * 0.62);
+  const scaleOf = it => {
+    const k = it.scaleKey ?? it.q;
+    const v = qScales && k != null ? qScales[k] : null;
+    return v != null ? clampScale(v, 30, 100) : gScale;
+  };
+  const hasCustom = it => {
+    const k = it.scaleKey ?? it.q;
+    return !!(qScales && k != null && qScales[k] != null);
+  };
+  const rawH = it => {
+    const w = imgW * (scaleOf(it) / 100);
+    return Math.max(8, it.w > 0 && it.h > 0 ? w * (it.h / it.w) : w * 0.62);
+  };
 
   // Ardışık ders/kazanım grupları
   const groups = [];
@@ -359,14 +374,14 @@ export function paginateBooklet(items, opts = {}) {
         const h = rawH(it);
         const addH = colItems[c].length ? qgap + h : h;
         if (colH[c] + addH <= slotH) {
-          colItems[c].push({ ...it, maxH: null });
+          colItems[c].push({ ...it, scale: scaleOf(it), customScale: hasCustom(it), maxH: null });
           colH[c] += addH;
           idx++;
           page.qCount++;
         } else if (colItems[c].length === 0) {
           if (page.blocks.length > 0) break;
           const cap = Math.max(20, Math.floor(slotH * 10) / 10);
-          colItems[c].push({ ...it, maxH: cap });
+          colItems[c].push({ ...it, scale: scaleOf(it), customScale: hasCustom(it), maxH: cap });
           colH[c] = cap;
           idx++;
           page.qCount++;
