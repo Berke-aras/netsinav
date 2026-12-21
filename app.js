@@ -1,3 +1,5 @@
+import { stableFrame } from './scan-check.js';
+import { PdfBatch, inspect, ReviewFields } from './pdf-batch.js';
 import { html, render, useState, useEffect, useRef, useMemo } from './vendor/preact-htm.js';
 import { TEMPLATES, fromTemplate, totalQ, score, OPTS, layout, isRight, assignBooklet, PLANS, SHOW_PRICES, BOOK_DEFAULTS, clampScale, paginateBooklet } from './core.js?v=20261216d';
 import { formSVG } from './form.js';
@@ -6,7 +8,7 @@ import { Aydinlatma, Sozlesme, OnBilgi, OPERATOR } from './kvkk.js';
 import { MEB_LGS } from './kazanim-lgs.js';
 // Ders adına göre MEB listesi (ör. "Türkçe", "Fen Bilimleri", "İngilizce" → Yabancı Dil)
 const mebFor = name => { const n = norm(name); const k = Object.keys(MEB_LGS).find(x => n.includes(norm(x).slice(0, 5)) || (n.includes('ingiliz') && x === 'Yabancı Dil') || (n.includes('inkılap') && x.includes('İnkılap'))); return k && MEB_LGS[k].length ? MEB_LGS[k] : null; };
-import { grayFrom, readSheet, readFile } from './omr.js';
+import { grayFrom, readSheet } from './omr.js';
 
 // ---------- yardımcılar ----------
 // Arayüz GitHub Pages'ten açılınca istekler bu Mac'teki sunucunun sabit adresine gider
@@ -1452,61 +1454,121 @@ function Ring({ v, max }) {
 function Scanner({ exam }) {
   const vid = useRef(), cv = useRef(), track = useRef();
   const [msg, setMsg] = useState('Kamera açılıyor…'), [res, setRes] = useState(null), [ok, setOk] = useState(false), [flash, setFlash] = useState(false);
-  const [students] = useLoad(() => api('/students'));
+  const [students, retryStudents, studentError] = useLoad(() => api('/students'));
+  const [answers, retryAnswers, answerError] = useLoad(() => api(`/exams/${exam.id}/answers`));
   const [done, setDone] = useState(null), [recent, setRecent] = useState([]), [showLeft, setShowLeft] = useState(false), [torch, setTorch] = useState(null);
-  const st = useRef({ last: '', prev: '', busy: false, students: [] });
+  const [review, change] = useState(null), [uploading, upload] = useState(false);
+  const st = useRef({ last: '', students: [], known: new Set() });
+  const s = st.current;
   const qkey = 'ns-queue-' + exam.id;
   const queue = () => { try { return JSON.parse(localStorage.getItem(qkey) || '[]'); } catch { return []; } };
   const [pending, setPending] = useState(queue().length);
-  useEffect(() => { api(`/exams/${exam.id}/answers`).then(l => setDone(new Set(l.map(a => a.student_no))), () => setDone(new Set())); }, []);
-  const expected = useMemo(() => { const s = students || []; const g = exam.grade && s.filter(x => x.grade === exam.grade); return g && g.length ? g : s; }, [students]);
-  const left = expected.filter(s => !done?.has(s.no));
+  const writeQueue = items => {
+    if (items.length) localStorage.setItem(qkey, JSON.stringify(items));
+    else localStorage.removeItem(qkey);
+    setPending(items.length);
+  };
+  const refresh = () => setDone(new Set([...s.known, ...queue().map(x => x.no)]));
+  const expected = useMemo(() => { const list = students || []; const g = exam.grade && list.filter(x => x.grade === exam.grade); return g && g.length ? g : list; }, [students]);
+  const left = expected.filter(x => !done?.has(x.no));
+  const path = '/exams/' + exam.id;
   const flush = async () => {
-    const q = queue(); if (!q.length) return;
+    if (s.sync || !s.ready || s.closed || !queue().length) return;
+    s.sync = true;
     try {
-      const r = await api(`/exams/${exam.id}/answers`, q.map(x => ({ ...x, source: 'scan' })));
-      const keep = q.filter(x => (r.rejected || []).includes(x.no)); // hak dolduysa paket yükseltilince gönderilir
-      keep.length ? localStorage.setItem(qkey, JSON.stringify(keep)) : localStorage.removeItem(qkey); setPending(keep.length);
-      if (keep.length) { setRes({ bad: true, text: `Bu ayki ${PLANS.free.scans} ücretsiz okuma hakkı doldu. ${keep.length} form telefonda bekliyor; paketinizi yükseltince kendiliğinden gönderilir.` }); beep(false); }
-    }
-    catch (e) { setPending(q.length); if (e.status && e.status !== 401) toast(e, 1); }
+      // Re-read after every request. Other forms may have arrived while awaiting the network.
+      while (!s.closed && queue().length) {
+        const item = queue()[0];
+        if (!item.checked) {
+          setRes({ bad:true, text:'Önceki sürümden bekleyen form var. Kaydetmeden önce inceleyin.', legacy:item });
+          break;
+        }
+        const result = await api(path + '/scan-answers', [item]);
+        if (result.rejected.length) { setRes({ bad:true, text:result.errors.join(' ') }); break; }
+        const reason = result.skipped[0]?.reason;
+        if (!reason && !result.receipts?.length) throw Error('Kayıt doğrulanamadı.');
+        writeQueue(queue().filter(x => x.key !== item.key));
+        if (!reason || reason === 'Zaten kayıtlı') s.known.add(item.no);
+        refresh();
+        if (reason) { setRes({ bad:true, text:item.no + ' · ' + reason + '. Üzerine yazılmadı.' }); continue; }
+        const saved = { ...item, ...result.receipts[0] };
+        setRecent(l => [saved, ...l].slice(0, 6));
+        setRes({ item:saved, text:item.name + ' · ' + item.no + ' kaydedildi', sc:exam.key?.A?.trim() ? score(exam,item) : null });
+      }
+    } catch (err) { setRes({ bad:true, text:err.message + ' Form cihazda bekliyor.' }); }
+    finally { s.sync = false; }
   };
-  useEffect(() => { st.current.students = students || []; }, [students]);
+  useEffect(() => {
+    if (!students || !answers) return;
+    s.students = students;
+    s.known = new Set(answers.map(a => a.student_no));
+    s.ready = true; refresh(); flush();
+  }, [students, answers]);
   const undo = async item => {
-    localStorage.setItem(qkey, JSON.stringify(queue().filter(x => x.no !== item.no)));
-    await api(`/exams/${exam.id}/by-no/${item.no}`, undefined, 'DELETE').catch(() => {});
-    setRecent(r => r.filter(x => x !== item)); setDone(d => { const n = new Set(d); n.delete(item.no); return n; });
-    st.current.last = ''; setRes(null); toast(`${item.name || item.no} geri alındı — formu tekrar okutabilirsiniz`);
+    if (s.undoing) return;
+    s.undoing = true;
+    try {
+      await api(path + '/undo-scan', item);
+      s.known.delete(item.no); refresh();
+      setRecent(l => l.filter(x => x.key !== item.key));
+      setRes(r => r?.item?.key === item.key ? null : r);
+      setMsg('Geri alındı. Formu kadrajdan çıkarın.'); toast(item.name + ' geri alındı');
+    } catch (err) { toast(err, 1); }
+    finally { s.undoing = false; }
   };
-  const handle = (r, fromFile) => {
-    const s = st.current;
-    if (!r.ok) { setOk(false); if (!fromFile) setMsg(SCAN_MSG[r.reason] || r.reason); return r; }
-    if (r.qr && r.qr.examId !== exam.id) { setOk(false); setMsg('Bu form başka bir sınava ait'); setRes({ bad: true, text: `Bu form başka bir sınavın (#${r.qr.examId}). Doğru sınavı seçtiğinizden emin olun.` }); beep(false); return r; }
-    const stu = (r.qr?.studentId && s.students.find(x => x.id === r.qr.studentId)) || s.students.find(x => x.no === r.no);
-    const sig = (stu?.id || r.no) + '|' + r.booklet + '|' + r.marks;
-    setOk(true);
-    if (!fromFile) {
-      if (sig !== s.prev) { s.prev = sig; setMsg('Sabit tutun…'); return r; }
-      if (sig === s.last) { setMsg('Okundu — sıradaki formu gösterin'); return r; }
+  const submit = (row, legacy) => {
+    const person = s.students.find(x => x.no === row.no);
+    if (!person || !row.booklet || !row.marks.trim()) return false;
+    const current = queue();
+    if (legacy && current[0]?.no !== legacy.no) return false;
+    const rest = legacy ? current.slice(1) : current;
+    if (s.known.has(row.no) || rest.some(x => x.no === row.no)) {
+      setRes({ bad:true, text:person.name + ' · Önceden okundu. Kayıt korundu.' });
+      return false;
     }
-    s.last = sig;
-    if (!stu && !r.no) { setRes({ bad: true, text: 'Öğrenci numarası okunamadı. Numara kutucuklarının dolu olduğundan emin olun.' }); beep(false); return r; }
-    const item = { student_id: stu?.id, no: stu?.no || r.no, name: stu?.name || '', booklet: r.booklet, marks: r.marks };
-    const again = done?.has(item.no);
-    localStorage.setItem(qkey, JSON.stringify([...queue().filter(x => x.no !== item.no), item]));
-    const sc = exam.key?.A?.trim() ? score(exam, item) : null;
-    setRes({ bad: !stu, item, again, text: stu ? stu.name : `Listede olmayan numara: ${r.no}`, sc, multi: [...r.marks].filter(c => c === '*').length, weak: r.weak });
-    setDone(d => new Set([...(d || []), item.no])); setRecent(x => [item, ...x.filter(y => y.no !== item.no)].slice(0, 6));
-    beep(true); setFlash(true); setTimeout(() => setFlash(false), 450);
+    const item = { checked:true, key:Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'), student_id:person.id, no:person.no,
+      name:person.name, booklet:row.booklet, marks:row.marks };
+    try { writeQueue([...rest, item]); }
+    catch { setRes({ bad:true, text:'Cihaza yazılamadı. Depolama alanını kontrol edin.' }); return false; }
+    refresh(); beep(true); setFlash(true); setTimeout(() => setFlash(false), 450);
     setMsg('Okundu — sıradaki formu gösterin');
-    flush();
-    return r;
+    flush(); return true;
+  };
+  const ask = row => new Promise(resolve => { s.resolve = resolve; change(row); });
+  const finish = value => { if (!value) setMsg('Atlandı. Formu kadrajdan çıkarın.'); const resolve = s.resolve; s.resolve = null; change(null); resolve?.(value); };
+  const handle = async (r, source, fileName, manual = false) => {
+    if (!r.ok) {
+      stableFrame(s,r); s.last = ''; setOk(false);
+      setMsg(SCAN_MSG[r.reason] || r.reason);
+      return false;
+    }
+    if (!fileName && !manual && !stableFrame(s,r)) { setOk(false); setMsg('Sabit tutun… ' + s.frames + '/3'); return false; }
+    if (!fileName && !manual && s.last === s.signature) return false;
+    if (!fileName) {
+      if (manual) stableFrame(s,r);
+      s.last = s.signature;
+    }
+    const row = inspect(r, exam, s.students);
+    if (row.error) { setOk(false); setMsg(row.error); return false; }
+    if (row.no && (s.known.has(row.no) || queue().some(x => x.no === row.no))) {
+      setMsg(row.no + ' zaten okundu. Kayıt korundu.'); return false;
+    }
+    setOk(true);
+    if (row.approved && !manual && !s.verifyAll) return submit(row);
+    const snap = document.createElement('canvas');
+    const width = source.videoWidth || source.width, height = source.videoHeight || source.height;
+    const scale = Math.min(1,1600 / Math.max(width,height));
+    snap.width = width * scale; snap.height = height * scale;
+    snap.getContext('2d').drawImage(source,0,0,snap.width,snap.height);
+    beep(false); setMsg('Formu kontrol edin');
+    return ask({ ...row, fileName, preview:snap.toDataURL('image/jpeg',.9) });
   };
   useEffect(() => {
     let stream, stop = false, timer;
     (async () => {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+        if (stop) { stream.getTracks().forEach(t => t.stop()); return; }
         vid.current.srcObject = stream; await vid.current.play();
         track.current = stream.getVideoTracks()[0];
         if (track.current.getCapabilities?.().torch) setTorch(false);
@@ -1515,9 +1577,9 @@ function Scanner({ exam }) {
       const tick = () => {
         if (stop) return;
         const v = vid.current;
-        if (v.videoWidth && !st.current.busy) {
+        if (v.videoWidth && s.ready && s.students.length && !s.resolve && !s.upload && !s.undoing && !st.current.busy) {
           st.current.busy = true;
-          try { const img = grayFrom(v), r = readSheet(img, exam); draw(r, img); handle(r); } catch (e) { console.error(e); }
+          try { const img = grayFrom(v), r = readSheet(img, exam); draw(r, img); handle(r, v).catch(err => setMsg(err.message)); } catch (e) { console.error(e); }
           st.current.busy = false;
         }
         timer = setTimeout(tick, 220);
@@ -1525,7 +1587,7 @@ function Scanner({ exam }) {
       tick();
     })();
     addEventListener('online', flush); flush();
-    return () => { stop = true; clearTimeout(timer); stream?.getTracks().forEach(t => t.stop()); removeEventListener('online', flush); };
+    return () => { stop = true; s.closed = true; s.resolve?.(false); clearTimeout(timer); stream?.getTracks().forEach(t => t.stop()); removeEventListener('online', flush); };
   }, []);
   const draw = (r, img) => {
     const c = cv.current; if (!c) return;
@@ -1536,28 +1598,68 @@ function Scanner({ exam }) {
   };
   const files = async e => {
     const fs = [...e.target.files]; e.target.value = '';
-    let n = 0;
-    for (const f of fs) { setMsg(`Okunuyor: ${f.name}`); const r = handle(await readFile(f, exam), true); if (r.ok) n++; else toast(`${f.name}: ${SCAN_MSG[r.reason] || r.reason}`, 1); }
-    setMsg(`${n}/${fs.length} fotoğraf okundu`);
+    if (!fs.length || s.upload || s.resolve || !s.ready) return;
+    s.upload = true; upload(true);
+    const failed = [];
+    for (const f of fs) {
+      if (s.closed) break;
+      let bmp;
+      try {
+        setMsg('Okunuyor · ' + f.name);
+        bmp = await createImageBitmap(f);
+        if (s.closed) break;
+        const r = readSheet(grayFrom(bmp),exam);
+        if (!await handle(r,bmp,f.name)) failed.push(f.name + ' · ' + (r.reason || (r.qr && r.qr.examId !== exam.id ? 'Başka sınav' : 'Atlandı veya kayıtlı')));
+      } catch { failed.push(f.name + ' · Dosya açılamadı'); }
+      finally { bmp?.close(); }
+    }
+    s.upload = false; upload(false);
+    setMsg((fs.length - failed.length) + '/' + fs.length + ' fotoğraf işleme alındı');
+    if (failed.length) alert('İşleme alınmayan fotoğraflar\n' + failed.join('\n'));
+  };
+  const capture = async () => {
+    if (!vid.current?.videoWidth || !s.ready || s.resolve || s.upload) return;
+    try {
+      const r = readSheet(grayFrom(vid.current), exam);
+      if (!r.ok) { toast(SCAN_MSG[r.reason] || r.reason, 1); return; }
+      await handle(r, vid.current, '', true);
+    } catch (e) { toast(e, 1); }
   };
   const toggleTorch = async () => { try { await track.current.applyConstraints({ advanced: [{ torch: !torch }] }); setTorch(!torch); } catch { toast('Flaş açılamadı', 1); } };
   return html`<div class="scan">
+    ${review && html`<div style="color:var(--ink)"><${Modal} title=${review.fileName || 'Formu kontrol edin'} onClose=${() => finish(false)}>
+      ${review.preview && html`<img src=${review.preview} style="width:100%" alt="Okunan form"/>`}
+      <${ReviewFields} r=${review} students=${s.students} exam=${exam} patch=${(_,v) => change(x => ({ ...x,...v }))}
+        problem=${!review.no ? 'Öğrenciyi seçin' : s.known.has(review.no) || queue().slice(review.legacy ? 1 : 0).some(x => x.no === review.no) ? 'Zaten kayıtlı' :
+          !review.booklet ? 'Kitapçık seçin' : !review.marks.trim() ? 'Cevap bulunamadı' : ''}
+        label="Kontrol ettim, kaydet" approve=${() => { if (submit(review, review.legacy)) finish(true); }}/>
+      ${review.legacy && html`<button onClick=${() => {
+        if (!confirm('Bu bekleyen form cihazdan kaldırılsın mı?')) return;
+        writeQueue(queue().slice(1)); refresh(); finish(false); setRes(null); flush();
+      }}>Bekleyen formu kaldır</button>`}
+      <button onClick=${() => finish(false)}>Kaydetmeden geç</button>
+    </${Modal}></div>`}
     <div class="bar2"><a class="btn" href=${'#/sinav/' + exam.id + '/sonuc'}>← Bitir</a>
-      <div class="grow" style="min-width:0"><b style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${exam.name}</b><span class="small" style="opacity:.7">${pending ? `${pending} form gönderilmeyi bekliyor (internet yok)` : 'Okunanlar anında kaydedilir'}</span></div>
+      <div class="grow" style="min-width:0"><b style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${exam.name}</b><span class="small" style="opacity:.7">${pending ? `${pending} form bekliyor` : !done ? 'Listeler yükleniyor…' : 'Şüpheli formlar onay bekler'}</span></div>
+      ${(studentError || answerError) && html`<button onClick=${() => { retryStudents(); retryAnswers(); }}>Liste alınamadı · Tekrar dene</button>`}
+      ${pending > 0 && html`<button onClick=${flush}>Gönder</button>`}
       <button class="ringbtn" onClick=${() => setShowLeft(!showLeft)} title="Kimler kaldı?"><${Ring} v=${done?.size || 0} max=${expected.length}/><span class="small">/${expected.length}</span></button></div>
     <div class=${cls('view', flash && 'flash')}><video ref=${vid} playsinline muted></video><canvas ref=${cv}></canvas>
       <div class=${cls('guide', ok && 'ok')}><i></i><i></i><i></i><i></i></div>
-      <div class="msg">${msg}</div>
+      <div class="msg" style="white-space:normal;text-align:center;width:max-content;max-width:95%">${students && !students.length ? 'Önce öğrenci listesini ekleyin' : msg}</div>
       ${showLeft && html`<div class="left-panel"><div class="row"><b class="grow">Okutulmayanlar (${left.length})</b><button class="link" style="color:#fff" onClick=${() => setShowLeft(false)} aria-label="Kapat">${ic('x', 20)}</button></div>
         ${left.length ? left.map(s => html`<div class="small">${s.no} · ${s.name} <span style="opacity:.6">${[s.grade, s.branch].filter(Boolean).join('/')}</span></div>`) : html`<div class="row">${ic('ok')} Herkes okutuldu!</div>`}</div>`}
       ${res && html`<div class=${cls('res', res.bad ? 'bad' : 'ok')}><div class="row"><b class="grow" style="font-size:1.1rem">${ic(res.bad ? 'alert' : 'ok', 20)} ${res.text}</b>
         ${res.item && html`<button class="link" style="color:#ffa94d" onClick=${() => undo(res.item)}>Geri al</button>`}</div>
-        ${res.again && html`<div class="small" style="color:#ffa94d">Bu öğrenci daha önce okutulmuştu; yeni okuma kaydedildi.</div>`}
+        ${res.legacy && html`<button onClick=${() => ask({ ...res.legacy, raw:res.legacy.no, legacy:res.legacy, warnings:['Eski kaydı doğrulayın'] })}>İncele</button>`}
         ${res.sc && html`<div class="small">${res.sc.d} doğru · ${res.sc.y} yanlış · ${res.sc.b} boş — Net ${fmt(res.sc.net)} · Puan ${exam.method === 'resmi' || exam.link ? '≈' : ''}${fmt(res.sc.score)}</div>`}
-        ${(res.multi > 0 || res.weak > 2) && html`<div class="small" style="color:#ffa94d">${res.multi ? res.multi + ' soruda birden çok işaret var (yanlış sayılır). ' : ''}${res.weak > 2 ? 'Bazı işaretler soluk; formu kontrol edin.' : ''}</div>`}</div>`}
+        </div>`}
     </div>
     <div class="bar2">
-      <label class="btn">${ic('image')} Fotoğraf yükle<input type="file" accept="image/*" multiple hidden onChange=${files}/></label>
+      <button disabled=${!done || uploading || !students?.length || !track.current} onClick=${capture}>Yakala ve incele</button>
+      <label class="small"><input type="checkbox" style="width:auto" onChange=${e => { s.verifyAll = e.target.checked; }}/> Her formu onayla</label>
+      <a class="btn" href=${'#/sinav/' + exam.id + '/pdf'}>PDF ile okut</a>
+      <label class="btn">${ic('image')} Fotoğraf yükle<input type="file" accept="image/*" multiple hidden disabled=${!done || uploading || !students?.length} onChange=${files}/></label>
       ${torch != null && html`<button onClick=${toggleTorch}>${ic('zap')} ${torch ? 'Flaşı kapat' : 'Flaş'}</button>`}
       <span class="grow"></span>
       ${recent.length > 0 && html`<span class="small" style="opacity:.75;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:50vw">Son: ${recent.map(r => r.name || r.no).join(', ')}</span>`}
@@ -1578,9 +1680,11 @@ function ExamPage({ id, tab, me }) {
       ${exam.online && html`<div class="card small" style="padding:8px 12px">Online kod: <b class="mono" style="font-size:1.1rem;letter-spacing:.1em">${exam.code}</b>
         <button class="link" onClick=${() => { navigator.clipboard?.writeText(examUrl(exam.code)); toast('Sınav linki kopyalandı'); }}>Linki kopyala</button>
         <a href=${wa(`${exam.name} online sınavı: ${examUrl(exam.code)} (kod: ${exam.code})`)} target="_blank" rel="noopener">WhatsApp</a></div>`}
+      <a class="btn primary" href=${'#/sinav/' + id + '/pdf'}>${ic('file')} PDF ile okut</a>
       <a class="btn accent" href=${'#/oku/' + id}>${ic('camera')} Okut</a></div>
     ${at < 6 && html`<${Steps} at=${at} links=${{ 2: `#/sinav/${id}/anahtar`, 3: `#/sinav/${id}/form`, 4: `#/oku/${id}` }}/>`}
     <div class="tabs">${tabs.map(([k, t]) => html`<a href=${`#/sinav/${id}/${k}`} class=${tab === k ? 'on' : ''}>${t}</a>`)}</div>
+    ${tab === 'pdf' && html`<${PdfBatch} key=${exam.id} exam=${exam} api=${api} loadPdfjs=${loadPdfjs} reload=${reload}/>`}
     ${tab === 'sonuc' && html`<${Results} exam=${exam}/>`}
     ${tab === 'cevap' && html`<${Answers} exam=${exam}/>`}
     ${tab === 'anahtar' && html`<${KeyEdit} exam=${exam} onSaved=${reload}/>`}
@@ -2135,7 +2239,7 @@ function App() {
   const needAuth = !['', 'giris', 'kayit'].includes(p[0] || '');
   if (needAuth && !authed) { go('/giris'); return null; }
   if (authed && (!p[0] || p[0] === 'giris' || p[0] === 'kayit')) { go('/panel'); return null; }
-  if (p[0] === 'oku') return html`<${ExamLoader} id=${p[1]} render=${e => html`<${Scanner} exam=${e}/>`}/><${Toasts}/>`;
+  if (p[0] === 'oku') return html`<${ExamLoader} id=${p[1]} render=${e => html`<${Scanner} key=${e.id} exam=${e}/>`}/><${Toasts}/>`;
   if (p[0] === 'kazanim-kitapcik' && p[1] === 'yazdir') return html`<${KazanimPrint} org=${me.org}/><${Toasts}/>`;
   if (p[0] === 'yazdir') return html`<${ExamLoader} id=${p[1]} render=${e => html`<${PrintView} exam=${e} org=${me.org} mode=${p[2]} arg=${p[3]}/>`}/><${Toasts}/>`;
   const nav = [['panel', 'Panel'], ['sinavlar', 'Sınavlar'], ['ogrenciler', 'Öğrenciler'], ['ayarlar', 'Ayarlar'], ...(me?.user?.super ? [['yonetim', 'Yönetim']] : [])];
