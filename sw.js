@@ -1,5 +1,5 @@
 // Ağ öncelikli; çevrimdışıyken son kopyadan aç. API önbelleğe alınmaz.
-const C = 'ns-v8';
+const C = 'ns-v9';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== C).map(k => caches.delete(k)))).then(() => self.clients.claim())

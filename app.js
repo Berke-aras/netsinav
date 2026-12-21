@@ -1,5 +1,5 @@
 import { stableFrame } from './scan-check.js';
-import { PdfBatch, inspect, ReviewFields } from './pdf-batch.js';
+import { PdfBatch, inspect, ReviewFields } from './pdf-batch.js?v=20261221b';
 import { html, render, useState, useEffect, useRef, useMemo } from './vendor/preact-htm.js';
 import { TEMPLATES, fromTemplate, totalQ, score, OPTS, layout, isRight, assignBooklet, PLANS, SHOW_PRICES, BOOK_DEFAULTS, clampScale, paginateBooklet } from './core.js?v=20261216d';
 import { formSVG } from './form.js';
@@ -1537,9 +1537,9 @@ function Scanner({ exam }) {
   const ask = row => new Promise(resolve => { s.resolve = resolve; change(row); });
   const finish = value => { if (!value) setMsg('Atlandı. Formu kadrajdan çıkarın.'); const resolve = s.resolve; s.resolve = null; change(null); resolve?.(value); };
   const handle = async (r, source, fileName, manual = false) => {
-    if (!r.ok) {
+    if (!r.ok && !manual && !fileName) {
       stableFrame(s,r); s.last = ''; setOk(false);
-      setMsg(SCAN_MSG[r.reason] || r.reason);
+      setMsg((SCAN_MSG[r.reason] || r.reason) + ' · Okunmuyorsa “Elle gir”e dokunun.');
       return false;
     }
     if (!fileName && !manual && !stableFrame(s,r)) { setOk(false); setMsg('Sabit tutun… ' + s.frames + '/3'); return false; }
@@ -1550,10 +1550,10 @@ function Scanner({ exam }) {
     }
     const row = inspect(r, exam, s.students);
     if (row.error) { setOk(false); setMsg(row.error); return false; }
-    if (row.no && (s.known.has(row.no) || queue().some(x => x.no === row.no))) {
+    if (!row.checkStudent && row.no && (s.known.has(row.no) || queue().some(x => x.no === row.no))) {
       setMsg(row.no + ' zaten okundu. Kayıt korundu.'); return false;
     }
-    setOk(true);
+    setOk(r.ok);
     if (row.approved && !manual && !s.verifyAll) return submit(row);
     const snap = document.createElement('canvas');
     const width = source.videoWidth || source.width, height = source.videoHeight || source.height;
@@ -1621,13 +1621,12 @@ function Scanner({ exam }) {
     if (!vid.current?.videoWidth || !s.ready || s.resolve || s.upload) return;
     try {
       const r = readSheet(grayFrom(vid.current), exam);
-      if (!r.ok) { toast(SCAN_MSG[r.reason] || r.reason, 1); return; }
       await handle(r, vid.current, '', true);
     } catch (e) { toast(e, 1); }
   };
   const toggleTorch = async () => { try { await track.current.applyConstraints({ advanced: [{ torch: !torch }] }); setTorch(!torch); } catch { toast('Flaş açılamadı', 1); } };
   return html`<div class="scan">
-    ${review && html`<div style="color:var(--ink)"><${Modal} title=${review.fileName || 'Formu kontrol edin'} onClose=${() => finish(false)}>
+    ${review && html`<div style="color:var(--ink)"><${Modal} title=${review.fileName || (review.manual ? 'Form okunamadı · Elle girin' : 'Formu kontrol edin')} onClose=${() => finish(false)}>
       ${review.preview && html`<img src=${review.preview} style="width:100%" alt="Okunan form"/>`}
       <${ReviewFields} r=${review} students=${s.students} exam=${exam} patch=${(_,v) => change(x => ({ ...x,...v }))}
         problem=${!review.no ? 'Öğrenciyi seçin' : s.known.has(review.no) || queue().slice(review.legacy ? 1 : 0).some(x => x.no === review.no) ? 'Zaten kayıtlı' :
@@ -1656,7 +1655,7 @@ function Scanner({ exam }) {
         </div>`}
     </div>
     <div class="bar2">
-      <button disabled=${!done || uploading || !students?.length || !track.current} onClick=${capture}>Yakala ve incele</button>
+      <button disabled=${!done || uploading || !students?.length || !track.current} onClick=${capture}>${ok ? 'Yakala ve incele' : 'Yakala / Elle gir'}</button>
       <label class="small"><input type="checkbox" style="width:auto" onChange=${e => { s.verifyAll = e.target.checked; }}/> Her formu onayla</label>
       <a class="btn" href=${'#/sinav/' + exam.id + '/pdf'}>PDF ile okut</a>
       <label class="btn">${ic('image')} Fotoğraf yükle<input type="file" accept="image/*" multiple hidden disabled=${!done || uploading || !students?.length} onChange=${files}/></label>
