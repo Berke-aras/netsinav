@@ -72,6 +72,17 @@ const cls = (...a) => a.filter(Boolean).join(' ');
 const sectionSlices = (exam, str = '') => { let i = 0; return exam.sections.map(s => { const v = str.slice(i, i + s.count); i += s.count; return v; }); };
 const examUrl = code => `${location.origin}${location.pathname}#/s/${code}`;
 const karneUrl = t => `${location.origin}${location.pathname}#/karne/${t}`;
+function QrBox({ text, size = 84 }) {
+  const path = useMemo(() => {
+    if (!text || !globalThis.qrcode) return null;
+    const q = globalThis.qrcode(0, 'M'); q.addData(text); q.make();
+    const n = q.getModuleCount(); let d = '';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + 1} ${r + 1}h1v1h-1z`;
+    return { n: n + 2, d };
+  }, [text]);
+  if (!path) return null;
+  return html`<svg width=${size} height=${size} viewBox=${`0 0 ${path.n} ${path.n}`} shape-rendering="crispEdges" style="flex:none;background:#fff;display:block" aria-label="QR kod"><rect width=${path.n} height=${path.n} fill="#fff"/><path d=${path.d} fill="#000"/></svg>`;
+}
 const wa = (text) => `https://wa.me/?text=${encodeURIComponent(text)}`;
 const heat = p => `hsl(${Math.round(p * 120)} 65% ${matchMedia('(prefers-color-scheme: dark)').matches ? 30 : 88}%)`;
 function useLoad(fn, deps = []) {
@@ -256,7 +267,7 @@ function Students() {
   const [list, reload] = useLoad(() => api('/students'));
   const [qs, setQs] = useState(''), [cls_, setCls] = useState(''), [edit, setEdit] = useState(null), [imp, setImp] = useState(null), [sel, setSel] = useState(new Set());
   const [gone, setGone] = useState(new Set()), [bulk, setBulk] = useState(null);
-  const groups = useMemo(() => [...new Set((list || []).map(s => [s.grade, s.branch].filter(Boolean).join('/')))].sort(), [list]);
+  const groups = useMemo(() => [...new Set((list || []).map(s => [s.grade, s.branch].filter(Boolean).join('/')))].sort((a, b) => a.localeCompare(b, 'tr', { numeric: true })), [list]);
   const shown = (list || []).filter(s => !gone.has(s.id) && (!cls_ || [s.grade, s.branch].filter(Boolean).join('/') === cls_) && (!qs || norm(s.name + s.no).includes(norm(qs))));
   const save = async s => { try { s.id ? await api('/students/' + s.id, s, 'PUT') : await api('/students', s); setEdit(null); reload(); toast('Kaydedildi'); } catch (e) { toast(e, 1); } };
   const onFile = async e => {
@@ -282,11 +293,27 @@ function Students() {
     undoable(`${ids.length} öğrenci silindi`, () => api('/students/delete', { ids }).then(reload), () => setGone(g => new Set([...g].filter(x => !ids.includes(x)))));
   };
   const toggle = id => { const s = new Set(sel); s.has(id) ? s.delete(id) : s.add(id); setSel(s); };
+  const target = sel.size ? shown.filter(s => sel.has(s.id)) : shown;
+  const exportLinks = () => downloadXlsx([
+    ['No', 'Ad Soyad', 'Sınıf', 'Şube', 'PIN', 'Karne Linki'],
+    ...target.map(s => [s.no, s.name, s.grade, s.branch, s.pin, karneUrl(s.token)])
+  ], cls_ ? `karne-linkleri-${cls_}` : 'karne-linkleri');
+  const openCards = () => {
+    try { sessionStorage.removeItem('ns-card-src'); } catch {}
+    if (sel.size) { try { sessionStorage.setItem('ns-card-ids', JSON.stringify(target.map(s => s.id))); } catch {} go('/ogrenciler/kartlar/secili'); }
+    else go('/ogrenciler/kartlar' + (cls_ ? '/' + encodeURIComponent(cls_) : ''));
+  };
+  const distLabel = sel.size ? `Seçilenlere (${target.length})` : cls_ ? `${cls_} (${target.length})` : `Tümüne (${target.length})`;
   return html`<div class="wrap stack">
     <div class="row"><h1 class="grow">Öğrenciler <span class="mute">${list ? list.length : ''}</span></h1>
       <label class="btn">${ic('sheet')} Excel'den al<input type="file" accept=".xlsx,.xls,.xlsm,.ods,.csv" hidden onChange=${onFile}/></label>
       <button onClick=${() => downloadXlsx([['No', 'Ad Soyad', 'Sınıf', 'Şube', 'Veli Telefon'], ['1234', 'Ayşe Yılmaz', '8', 'A', '']], 'ogrenci-sablon')}>Şablon indir</button>
       <button class="accent" onClick=${() => setEdit({ no: '', name: '', grade: '', branch: '', phone: '' })}>+ Öğrenci</button></div>
+    ${list?.length > 0 && html`<div class="card row" style="padding:10px 14px;gap:10px">
+      <div class="grow"><b style="font-size:.95rem">Karne sayfalarını dağıt</b> <span class="small mute">— kalıcı linkler (bir kez verilir, tüm denemeler aynı sayfada birikir) · sınıf sınıf ayrı A4'te 24 QR kart</span></div>
+      <button class="primary" onClick=${openCards} disabled=${!target.length}>${ic('printer')} QR kartı bas · ${distLabel}</button>
+      <button onClick=${exportLinks} disabled=${!target.length}>${ic('download')} Linkler Excel</button>
+    </div>`}
     <div class="row"><input placeholder="Ara: ad veya numara" value=${qs} onInput=${e => setQs(e.target.value)} style="max-width:280px"/>
       <select value=${cls_} onChange=${e => setCls(e.target.value)} style="max-width:180px"><option value="">Tüm sınıflar</option>${groups.map(g => html`<option>${g}</option>`)}</select>
       ${sel.size > 0 && html`<button onClick=${async () => { if (!confirm(`${sel.size} öğrencinin karne linki yenilensin mi? Eski linkler çalışmaz hâle gelir.`)) return; const r = await api('/students/token', { ids: [...sel] }); toast(`${r.renewed} link yenilendi`); reload(); }}>Linkleri yenile</button>
@@ -701,7 +728,9 @@ function Results({ exam }) {
     <div class="tabs">${[['liste', 'Sıralama'], ['ders', 'Dersler'], ['soru', 'Soru analizi'], ['kazanim', 'Kazanımlar'], ['sube', 'Şubeler']].map(([k, tt]) => html`<a href="javascript:" class=${view === k ? 'on' : ''} onClick=${() => setView(k)}>${tt}</a>`)}</div>
     ${view === 'liste' && html`<div class="stack">
       <div class="row"><select value=${br} onChange=${e => setBr(e.target.value)} style="max-width:200px" aria-label="Şube"><option value="">Tüm şubeler</option>${rep.branches.map(b => html`<option>${b.name}</option>`)}</select>
-        <span class="grow"></span><button onClick=${() => setVeli(true)}>${ic('share')} Velilere gönder</button><button onClick=${exportX}>${ic('download')} Excel</button>
+        <span class="grow"></span><button onClick=${() => setVeli(true)}>${ic('share')} Velilere gönder</button>
+        <button onClick=${() => { const ids = [...new Set(rows.map(r => r.student_id).filter(Boolean))]; if (!ids.length) return toast('Kayıtlı öğrenci yok', 1); try { sessionStorage.setItem('ns-card-ids', JSON.stringify(ids)); sessionStorage.setItem('ns-card-src', JSON.stringify({ back: `#/sinav/${exam.id}/sonuc`, label: br ? `${br} — sınava girenler` : 'Bu sınava girenler' })); } catch {} go('/ogrenciler/kartlar/secili'); }} title="Bu sınava giren öğrencilerin kalıcı karne QR kartları (sınıf sınıf ayrı)">${ic('printer')} QR kartları</button>
+        <button onClick=${exportX}>${ic('download')} Excel</button>
         <a class="btn" href=${`#/yazdir/${exam.id}/rapor/${rep.t}`}>${ic('printer')} Rapor</a><a class="btn" href=${`#/yazdir/${exam.id}/karne/${rep.t}`}>${ic('printer')} Karneler</a></div>
       <div class="tbl-wrap"><table><thead><tr><th class="n">#</th><th>No</th><th>Ad Soyad</th><th>Şube</th>${exam.sections.map(s => html`<th class="n" title=${s.name}>${s.name.slice(0, 10)}</th>`)}<th class="n">D/Y/B</th><th class="n">Net</th>
         ${multiT ? rep.types.map((x, j) => html`<th class=${cls('n', j === rep.t && 'on-col')}>${x}</th>`) : html`<th class="n">Puan</th>`}${rep.prev && html`<th class="n" title=${'Önceki: ' + rep.prev.name}>Gelişim</th>`}<th class="n">Şb.#</th>${tabs ? html`<th title="Online sınavda sekmeden çıkma">Sekme</th>` : ''}<th></th></tr></thead><tbody>
@@ -1439,7 +1468,7 @@ function ExamKarne({ exam, rep, row, org }) {
       <div><div class="small">Şube sırası</div><b style="font-size:1.6rem">${row.branchRank}</b></div><div><div class="small">Ortalama puan</div><b style="font-size:1.6rem">${fmt(rep.avgScore)}</b></div></div>
     ${wrong.length > 0 && html`<div><h3>Yanlış / boş sorular</h3><div class="small" style="columns:3">${wrong.map(q => html`<div>${exam.sections[q.section].name} ${q.qn}: <b>${q.key}${q.alt ? '/' + q.alt : ''}</b> (senin: ${(row.aMarks[q.q] || ' ').trim() || 'boş'})</div>`)}</div></div>`}
     ${weak.length > 0 && html`<div><h3>Tekrar edilmesi gereken kazanımlar</h3><ul class="small" style="margin:0">${weak.map(k => html`<li>${k}</li>`)}</ul></div>`}
-    ${row.token && html`<div class="small">Tüm denemelerin ve gelişim grafiğin: ${karneUrl(row.token)}${row.pin ? html` · Sonuç sorgulama PIN'in: <b class="mono">${row.pin}</b>` : ''}</div>`}
+    ${row.token && html`<div class="row" style="align-items:center;gap:12px;margin-top:6px;padding-top:8px;border-top:1px solid #ddd"><${QrBox} text=${karneUrl(row.token)} size=${72}/><div class="small grow"><div><b>Tüm denemelerin ve gelişim grafiğin</b> (QR kodu okut veya linki aç):</div><div class="mono" style="word-break:break-all">${karneUrl(row.token)}</div>${row.pin ? html`<div>Sonuç sorgulama PIN'in: <b class="mono">${row.pin}</b></div>` : ''}</div></div>`}
   </div>`;
 }
 
@@ -1771,33 +1800,77 @@ function LineChart({ pts }) {
       <text x=${x(i)} y=${H - 6} text-anchor=${i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'} font-size="10" fill="var(--mute)">${p.l.slice(-16)}</text></g>`)}
   </svg>`;
 }
-// Yanlış/boş sorular, kazanım başlıkları altında sorunun kendisiyle (görsel yüklüyse); en zayıf konu en üstte
-const NOKAZ = 'Kazanımı girilmemiş sorular';
+// Yanlış/boş sorular: ders ve durum filtresiyle kompakt kartlar, tıklayınca soru görseli açılır
 function SoruInceleme({ history, mediaUrl, onKitapcik }) {
   const list = history.filter(h => h.wrong.length);
   const [i, setI] = useState(list.length - 1);
+  const h = list[Math.min(i, Math.max(0, list.length - 1))];
+  const secs = useMemo(() => {
+    if (!h) return [];
+    const cnt = new Map();
+    for (const w of h.wrong) cnt.set(w.s, (cnt.get(w.s) || 0) + 1);
+    const order = (h.exam.sections || []).filter(s => cnt.has(s));
+    for (const s of cnt.keys()) if (!order.includes(s)) order.push(s);
+    return order.map(s => [s, cnt.get(s)]);
+  }, [h]);
+  const [sec, setSec] = useState('');
+  const [kind, setKind] = useState('all'); // all | y | b
+  const [open, setOpen] = useState(() => new Set());
+  const [allOpen, setAllOpen] = useState(false);
+  useEffect(() => { setSec(secs.length > 1 && h?.wrong.length > 12 ? secs[0][0] : ''); setKind('all'); setOpen(new Set()); setAllOpen(false); }, [h?.exam?.id]);
   if (!list.length) return null;
-  const h = list[Math.min(i, list.length - 1)], groups = {};
-  for (const w of h.wrong) (groups[w.kaz || NOKAZ] ??= []).push(w);
-  const st = new Map((h.kazStat || []).map(x => [x.k, x]));
-  const ratio = k => { const x = st.get(k); return x ? x.d / x.n : 1; };
-  const keys = Object.keys(groups).sort((a, b) => (a === NOKAZ) - (b === NOKAZ) || ratio(a) - ratio(b) || groups[b].length - groups[a].length);
+  const isEmpty = w => !w.m || !w.m.trim();
+  const bySec = sec ? h.wrong.filter(w => w.s === sec) : h.wrong;
+  const yCnt = bySec.filter(w => !isEmpty(w)).length, bCnt = bySec.length - yCnt;
+  const shown = bySec.filter(w => kind === 'all' ? true : kind === 'y' ? !isEmpty(w) : isEmpty(w));
+  const hasImg = shown.some(w => w.mid);
+  const qKey = w => `${w.s}:${w.n}`;
+  const toggle = k => { setAllOpen(false); setOpen(p => { const n = new Set(p); n.has(k) ? n.delete(k) : n.add(k); return n; }); };
+  const toggleAll = () => { setAllOpen(v => !v); setOpen(new Set()); };
   const pc = x => `%${Math.round(x * 100)}`;
+  const hasKaz = shown.some(w => w.kaz);
   return html`<div class="card stack">
-    <div class="row"><h3 class="grow row" style="margin:0">${ic('target')} Yanlışlarını konu konu incele</h3>
-      ${list.length > 1 && html`<select style="max-width:280px" value=${i} onChange=${e => setI(+e.target.value)} aria-label="Deneme">${list.map((x, j) => html`<option value=${j}>${x.exam.name}</option>`)}</select>`}</div>
-    <p class="small mute" style="margin:0">${h.exam.name} · ${h.wrong.length} yanlış/boş soru, ${keys.length} konu. En çok zorlandığın konu en üstte.${h.result.booklet === 'B' ? ' Soru numaraları A kitapçığına göredir.' : ''}</p>
-    ${keys.map(k => { const x = st.get(k); return html`<div class="kz-grp"><div class="kz-head">
-        <div class="grow"><b>${k}</b>${x && html`<div class="small">${x.n} sorudan <b>${x.d}</b> doğru (${pc(x.d / x.n)}) · sınıf ortalaması ${pc(x.p)}
-          ${x.d / x.n < x.p - 0.1 ? html` · <span class="bad">ortalamanın altında</span>` : x.d / x.n > x.p + 0.1 ? html` · <span class="ok">ortalamanın üstünde</span>` : ''}</div>`}</div>
-        <span class="badge">${groups[k].length} soru</span>
-        ${onKitapcik && k !== NOKAZ && html`<button class="small-btn noprint" onClick=${() => onKitapcik(k)}>${ic('book', 14)} Bu konudan kitapçık</button>`}</div>
-      ${x && html`<div class="kz-bar"><${Bar} v=${x.d} max=${x.n} color=${x.d / x.n < 0.5 ? 'var(--bad)' : x.d / x.n < 0.7 ? 'var(--warn)' : 'var(--ok)'}/></div>`}
-      <div class="kz-qs">${groups[k].map(w => html`<div class="kz-q">
-        <div class="row small"><b class="grow">${w.s} · ${w.n}. soru</b><span>Doğru: <b class="ok">${w.key}</b></span><span>Senin: <b class=${w.m.trim() ? 'bad' : 'mute'}>${w.m.trim() ? (w.m === '*' ? 'çift işaret' : w.m) : 'boş'}</b></span></div>
-        ${w.mid ? html`<img src=${mediaUrl(w.mid)} alt=${`${w.s} ${w.n}. soru`} loading="lazy"/>` : html`<div class="small mute">Bu sorunun görseli yüklenmemiş.</div>`}
-        ${w.p != null && html`<div class="small mute">Sınıfın ${pc(w.p)}'i doğru yaptı${w.p < 0.35 ? ' — zor bir soruydu' : w.p > 0.75 ? ' — çoğu kişi doğru yaptı, tekrar etmeye değer' : ''}.</div>`}
-      </div>`)}</div></div>`; })}
+    <div class="row"><h3 class="grow row" style="margin:0">${ic('target')} Yanlış ve boş sorular <span class="badge">${h.wrong.length}</span></h3>
+      ${list.length > 1 && html`<select style="max-width:260px" value=${i} onChange=${e => setI(+e.target.value)} aria-label="Deneme">${list.map((x, j) => html`<option value=${j}>${x.exam.name}</option>`)}</select>`}</div>
+    ${secs.length > 1 && html`<div class="kn-pills">
+      <button type="button" class=${cls('kn-pill', !sec && 'on')} onClick=${() => { setSec(''); setAllOpen(false); }}>Tümü <span>${h.wrong.length}</span></button>
+      ${secs.map(([s, n]) => html`<button type="button" class=${cls('kn-pill', sec === s && 'on')} onClick=${() => { setSec(s); setAllOpen(false); }}>${s} <span>${n}</span></button>`)}
+    </div>`}
+    <div class="row" style="gap:8px">
+      <div class="seg">
+        ${[['all', `Hepsi (${bySec.length})`], ['y', `Yanlış (${yCnt})`], ['b', `Boş (${bCnt})`]].map(([k, t]) =>
+          html`<button type="button" class=${kind === k ? 'on' : ''} onClick=${() => setKind(k)}>${t}</button>`)}
+      </div>
+      <span class="grow"></span>
+      ${hasImg && html`<button type="button" class="small-btn noprint" onClick=${toggleAll}>${allOpen ? 'Görselleri kapat' : 'Tüm görselleri aç'}</button>`}
+    </div>
+    ${h.result.booklet === 'B' && html`<div class="small mute">Soru numaraları A kitapçığına göredir.</div>`}
+    ${!shown.length ? html`<div class="small mute" style="padding:8px 0">Bu filtrede soru yok.</div>` : html`<div class=${cls('kn-grid', allOpen && 'wide')}>
+      ${shown.map(w => {
+        const k = qKey(w), emp = isEmpty(w), isOpen = !!w.mid && (allOpen || open.has(k));
+        return html`<div class=${cls('kn-q', isOpen && 'open', w.mid && 'has-img')}>
+          <div class="kn-q-head" onClick=${() => w.mid && toggle(k)} role=${w.mid ? 'button' : undefined} tabindex=${w.mid ? 0 : undefined} onKeyDown=${e => w.mid && (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggle(k))}>
+            <div class="kn-q-id">
+              <b>${!sec ? `${w.s} ` : ''}${w.n}.</b>
+              ${hasKaz && w.kaz && html`<span class="kn-q-kaz" title=${w.kaz}>${w.kaz}</span>`}
+            </div>
+            <div class="kn-q-ans">
+              <span class="kn-ans ok" title="Doğru cevap">Doğru <b>${w.key}</b></span>
+              <span class=${cls('kn-ans', emp ? 'emp' : 'bad')} title="Senin cevabın">${emp ? 'Boş' : html`Senin <b>${w.m === '*' ? 'Çift' : w.m}</b>`}</span>
+              ${w.p != null && html`<span class="kn-p" title="Sınıf başarı oranı">${pc(w.p)}</span>`}
+              ${w.mid && html`<span class="kn-chev noprint">${isOpen ? '▴' : '▾'}</span>`}
+            </div>
+          </div>
+          ${isOpen && html`<div class="kn-q-body">
+            <img src=${mediaUrl(w.mid)} alt=${`${w.s} ${w.n}. soru`} loading="lazy"/>
+            <div class="row small mute">
+              <span class="grow">${w.p != null ? `Sınıfın ${pc(w.p)}'i doğru yaptı${w.p < 0.35 ? ' · zor soru' : w.p > 0.75 ? ' · kolay soru, tekrar et' : ''}` : ''}</span>
+              ${onKitapcik && w.kaz && html`<button type="button" class="small-btn noprint" onClick=${() => onKitapcik(w.kaz)}>${ic('book', 14)} Kitapçık</button>`}
+            </div>
+          </div>`}
+        </div>`;
+      })}
+    </div>`}
   </div>`;
 }
 function Karne({ data, mediaUrl, onKitapcik }) {
@@ -1807,23 +1880,28 @@ function Karne({ data, mediaUrl, onKitapcik }) {
   for (const h of history) (byType[h.exam.type] ??= []).push(h);
   const prev = last && [...history].reverse().find(h => h !== last && h.exam.type === last.exam.type);
   const diff = prev ? Math.round((last.result.score - prev.result.score) * 100) / 100 : null;
-  const first = student.name.split(' ')[0];
-  const mood = diff == null ? `İlk denemen tamam, ${first}! Bundan sonrası gelişim.`
-    : diff > 0 ? `Harika gidiyorsun ${first}! Geçen denemeye göre +${fmt(diff)} puan.`
-    : diff === 0 ? `Puanını korudun ${first}. Eksik konulara odaklanırsan sıçrama yakın.`
-    : `Bu deneme biraz zorladı (${fmt(diff)} puan). Aşağıdaki konuları tekrar edersen hızla toparlarsın.`;
   return html`<div class="wrap stack" style="max-width:900px">
     <div class="row"><div class="grow"><h1 style="margin:0">${student.name}</h1><div class="mute">${org || ''} · No ${student.no} · ${[student.grade, student.branch].filter(Boolean).join('/')}</div></div>
       <button class="noprint" onClick=${() => print()}>${ic('printer')} Yazdır / PDF</button>
       <button class="noprint" onClick=${() => navigator.share ? navigator.share({ title: student.name + ' karnesi', url: location.href }).catch(() => {}) : (navigator.clipboard?.writeText(location.href), toast('Link kopyalandı'))}>${ic('share')} Paylaş</button></div>
     ${!history.length && html`<${Empty} icon=${ic('file', 40)} title="Henüz sonuç yok" text="Deneme sonuçların açıklandıkça burada görünecek."/>`}
-    ${last && html`<div class=${cls('card mood', diff != null && diff < 0 ? 'down' : 'up')}>${mood}</div>`}
-    ${last && html`<div class="card stack"><h3 style="margin:0">Son deneme: ${last.exam.name}</h3>
-      <div class="row" style="gap:28px">${[...(last.exam.types?.length > 1 ? last.exam.types.map((n, j) => [n + ' puanı', fmt(last.result.scores[j])]) : [['Puan', fmt(last.result.score)]]), ['Net', fmt(last.result.net)], ['Sıra', `${last.result.rank}/${last.count}`], ['Sınav ortalaması', fmt(last.avgScore)]]
-        .map(([k, v]) => html`<div><div class="small mute">${k}</div><b class="mono" style="font-size:1.5rem">${v}</b></div>`)}</div>
-      ${last.exam.sections.map((s, i) => { const pv = prev?.exam.sections.indexOf(s); const d = prev && pv >= 0 ? last.result.sections[i].net - prev.result.sections[pv].net : null;
-        return html`<div class="row"><span style="width:170px">${s}</span><div class="grow"><${Bar} v=${last.result.sections[i].net} max=${Math.max(1, last.result.sections[i].d + last.result.sections[i].y + last.result.sections[i].b)}/></div>
-        <span class="mono" style="min-width:170px;text-align:right;white-space:nowrap">${fmt(last.result.sections[i].net)} ${d != null && d !== 0 ? html`<span class=${d > 0 ? 'ok' : 'bad'}>${d > 0 ? '▲' : '▼'}${fmt(Math.abs(d))}</span>` : ''} <span class="mute">/ ort ${fmt(last.sectionAvg[i])}</span></span></div>`; })}
+    ${last && html`<div class="card stack"><h3 style="margin:0">${last.exam.name}${last.exam.date ? html` <span class="small mute" style="font-weight:400">· ${last.exam.date}</span>` : ''}</h3>
+      <div class="kn-stats">${[
+        ...(last.exam.types?.length > 1 ? last.exam.types.map((n, j) => [n + ' puanı', fmt(last.result.scores[j])]) : [['Puan', fmt(last.result.score), diff]]),
+        ['Net', fmt(last.result.net)],
+        ['Sıra', `${last.result.rank}/${last.count}`],
+        ['Sınav ort.', fmt(last.avgScore)]
+      ].map(([k, v, df]) => html`<div class="kn-stat"><div class="small mute">${k}</div><b class="mono">${v}${df != null && df !== 0 ? html` <span class=${cls('small', df > 0 ? 'ok' : 'bad')}>${df > 0 ? '▲' : '▼'}${fmt(Math.abs(df))}</span>` : ''}</b></div>`)}</div>
+      <div class="kn-secs">${last.exam.sections.map((s, i) => {
+        const pv = prev?.exam.sections.indexOf(s);
+        const d = prev && pv >= 0 ? last.result.sections[i].net - prev.result.sections[pv].net : null;
+        const rs = last.result.sections[i];
+        return html`<div class="kn-sec">
+          <div class="kn-sec-name">${s}</div>
+          <div class="kn-sec-bar"><${Bar} v=${rs.net} max=${Math.max(1, rs.d + rs.y + rs.b)}/></div>
+          <div class="kn-sec-val mono"><b>${fmt(rs.net)}</b> ${d != null && d !== 0 ? html`<span class=${d > 0 ? 'ok' : 'bad'}>${d > 0 ? '▲' : '▼'}${fmt(Math.abs(d))}</span>` : ''}<span class="mute"> / ort ${fmt(last.sectionAvg[i])}</span></div>
+        </div>`;
+      })}</div>
       ${last.weak.length > 0 && html`<div class="card hint"><b class="row">${ic('target')} Önce bu konuları tekrar et</b><div class="chips">${last.weak.slice(0, 8).map(w => html`<span class="chip">${w.k}${w.n > 1 ? html` <b>×${w.n}</b>` : ''}</span>`)}</div>
         ${last.weak.length > 8 && html`<div class="small mute">ve ${last.weak.length - 8} konu daha</div>`}</div>`}
     </div>`}
@@ -1838,6 +1916,45 @@ function Karne({ data, mediaUrl, onKitapcik }) {
 function PublicKarne({ token }) {
   const [d, , err] = useLoad(() => api('/public/karne/' + token), [token]);
   return d ? html`<${Karne} data=${d} mediaUrl=${mid => `${API}/api/public/karne/${token}/media/${mid}`}/>` : html`<div class="wrap"><${Loading} err=${err}/></div>`;
+}
+function StudentCards({ org, arg }) {
+  const [list, , err] = useLoad(() => api('/students'));
+  const selIds = useMemo(() => { if (arg !== 'secili') return null; try { const a = JSON.parse(sessionStorage.getItem('ns-card-ids') || '[]'); return a.length ? new Set(a) : null; } catch { return null; } }, [arg]);
+  const src = useMemo(() => { if (arg !== 'secili') return null; try { return JSON.parse(sessionStorage.getItem('ns-card-src') || 'null'); } catch { return null; } }, [arg]);
+  const [g, setG] = useState(arg === 'secili' ? '__sel__' : decodeURIComponent(arg || ''));
+  if (!list) return html`<div class="wrap"><${Loading} err=${err}/></div>`;
+  const clsOf = s => [s.grade, s.branch].filter(Boolean).join('/');
+  const nat = (a, b) => a.localeCompare(b, 'tr', { numeric: true });
+  const groups = [...new Set(list.map(clsOf).filter(Boolean))].sort(nat);
+  const items = list.filter(s => g === '__sel__' && selIds ? selIds.has(s.id) : !g || clsOf(s) === g);
+  // Her sınıf/şube kendi sayfasından başlar; aynı sayfada farklı sınıftan öğrenci bulunmaz
+  const byCls = new Map();
+  for (const s of items) { const k = clsOf(s) || 'Sınıfsız'; (byCls.get(k) || byCls.set(k, []).get(k)).push(s); }
+  const pages = [];
+  for (const k of [...byCls.keys()].sort(nat)) {
+    const arr = byCls.get(k), totalPg = Math.ceil(arr.length / 24);
+    for (let i = 0; i < arr.length; i += 24) pages.push({ cls: k, total: arr.length, p: i / 24 + 1, totalPg, rows: arr.slice(i, i + 24) });
+  }
+  return html`<div>
+    <div class="noprint top"><a href=${src?.back || '#/ogrenciler'}>${src ? '← Sonuçlar' : '← Öğrenciler'}</a>
+      <select value=${g} onChange=${e => setG(e.target.value)} style="max-width:240px" aria-label="Sınıf">
+        ${selIds && html`<option value="__sel__">${src?.label || 'Seçili öğrenciler'} (${selIds.size})</option>`}
+        <option value="">Tüm sınıflar (${list.length})</option>
+        ${groups.map(x => html`<option value=${x}>${x}</option>`)}</select>
+      <span class="grow small mute">${items.length} kart · ${pages.length} sayfa · kalıcı karne QR'ları (her sınavda tekrar basmaya gerek yok)</span>
+      <button class="primary" onClick=${() => print()} disabled=${!items.length}>${ic('printer')} Yazdır / PDF</button></div>
+    <div class="wrap">${!items.length ? html`<${Empty} icon=${ic('users', 40)} title="Yazdırılacak öğrenci yok"/>` : pages.map(pg => html`<div class="page qr-page">
+      <div class="qr-head"><b>${pg.cls}</b><span>${pg.total} öğrenci · Sayfa ${pg.p}/${pg.totalPg}</span><span class="grow"></span><span>${org?.name || 'NetSınav'}</span></div>
+      <div class="qr-grid">
+      ${pg.rows.map(s => { const url = karneUrl(s.token); const clsTxt = clsOf(s); return html`<div class="qr-card">
+        <div class="qr-info">
+          <div class="qr-org">${org?.name || 'NetSınav'}</div>
+          <div class="qr-name">${s.name}</div>
+          <div class="qr-meta">${clsTxt}${clsTxt && s.pin ? ' · ' : ''}${s.pin ? html`PIN <b class="mono">${s.pin}</b>` : ''}</div>
+        </div>
+        <${QrBox} text=${url} size=${84}/>
+      </div>`; })}</div></div>`)}</div>
+  </div>`;
 }
 function StudentPage({ id }) {
   const [d, , err] = useLoad(() => api(`/students/${id}/history`), [id]);
@@ -2325,6 +2442,7 @@ function App() {
   if (needAuth && !authed) { go('/giris'); return null; }
   if (authed && (!p[0] || p[0] === 'giris' || p[0] === 'kayit')) { go('/panel'); return null; }
   if (p[0] === 'oku') return html`<${ExamLoader} id=${p[1]} render=${e => html`<${Scanner} key=${e.id} exam=${e}/>`}/><${Toasts}/>`;
+  if (p[0] === 'ogrenciler' && p[1] === 'kartlar') return html`<${StudentCards} org=${me.org} arg=${p[2] || ''}/><${Toasts}/>`;
   if (p[0] === 'kazanim-kitapcik' && p[1] === 'yazdir') return html`<${KazanimPrint} org=${me.org}/><${Toasts}/>`;
   if (p[0] === 'yazdir') return html`<${ExamLoader} id=${p[1]} render=${e => html`<${PrintView} exam=${e} org=${me.org} mode=${p[2]} arg=${p[3]}/>`}/><${Toasts}/>`;
   const nav = [['panel', 'Panel'], ['sinavlar', 'Sınavlar'], ['ogrenciler', 'Öğrenciler'], ['ayarlar', 'Ayarlar'], ...(me?.user?.super ? [['yonetim', 'Yönetim']] : [])];

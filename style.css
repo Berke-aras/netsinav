@@ -345,14 +345,45 @@ h3.row, b.row, h2.row { gap: 8px; display: flex; align-items: center; }
 .foot { text-align: center; margin: 40px 0 10px; }
 @media print { .doc { color: #111; } .doc a { color: #111; } }
 
-/* karnede konu konu yanlışlar */
-.kz-grp { border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
-.kz-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--accent2); }
-.kz-qs { display: grid; gap: 12px; padding: 12px; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); }
-.kz-q .row { flex-wrap: wrap; gap: 4px 12px; }
-.kz-q { display: grid; gap: 6px; } .kz-q img { width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
-@media print { .kz-grp { break-inside: avoid; } .kz-qs { grid-template-columns: 1fr 1fr; } }
-.kz-head { flex-wrap: wrap; } .kz-bar { padding: 8px 12px 0; }
+/* karnede ders özeti ve kompakt soru inceleme */
+.kn-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px 18px; }
+.kn-stat b { font-size: 1.45rem; }
+.kn-secs { display: grid; gap: 8px; }
+.kn-sec { display: grid; grid-template-columns: minmax(110px, 180px) 1fr auto; align-items: center; gap: 10px; }
+.kn-sec-name { font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kn-sec-val { font-size: .88rem; white-space: nowrap; text-align: right; }
+.kn-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.kn-pill { background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 99px; padding: 5px 11px; font-size: .84rem; display: inline-flex; align-items: center; gap: 6px; }
+.kn-pill span { font-size: .76rem; opacity: .7; }
+.kn-pill.on { background: var(--ink); color: var(--card); border-color: var(--ink); }
+.kn-pill.on span { opacity: .85; }
+.kn-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr)); align-items: start; }
+.kn-grid.wide { grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); }
+.kn-q { border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: hidden; }
+.kn-q.open { grid-column: 1 / -1; }
+.kn-grid.wide .kn-q.open { grid-column: auto; }
+.kn-q-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 11px; flex-wrap: wrap; }
+.kn-q.has-img .kn-q-head { cursor: pointer; }
+.kn-q.has-img .kn-q-head:hover { background: var(--accent2); }
+.kn-q-id { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: .9rem; }
+.kn-q-kaz { font-size: .78rem; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 150px; }
+.kn-q-ans { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.kn-ans { font-size: .78rem; padding: 2px 8px; border-radius: 99px; font-weight: 500; white-space: nowrap; }
+.kn-ans.ok { background: rgba(22, 163, 74, .14); color: var(--ok); }
+.kn-ans.bad { background: rgba(220, 38, 38, .13); color: var(--bad); }
+.kn-ans.emp { background: var(--bg); color: var(--mute); border: 1px solid var(--line); }
+.kn-p { font-size: .76rem; color: var(--mute); font-variant-numeric: tabular-nums; }
+.kn-chev { font-size: .85rem; color: var(--mute); margin-left: 2px; }
+.kn-q-body { padding: 0 11px 11px; display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+.kn-q-body img { width: 100%; max-width: 680px; margin: 0 auto; display: block; background: #fff; border: 1px solid var(--line); border-radius: 6px; }
+@media (max-width: 560px) {
+  .kn-sec { grid-template-columns: 1fr auto; gap: 3px 10px; }
+  .kn-sec-val { grid-row: 1; grid-column: 2; }
+  .kn-sec-bar { grid-column: 1 / -1; }
+  .kn-pills { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+  .kn-pill { flex: none; }
+}
+@media print { .kn-q { break-inside: avoid; } .kn-grid { grid-template-columns: 1fr 1fr; } }
 .pay-box { border: 1px solid var(--line); border-radius: 10px; padding: 2px 14px; }
 .pay-line { display: flex; align-items: center; gap: 12px; padding: 9px 0; flex-wrap: wrap; }
 .pay-line + .pay-line { border-top: 1px solid var(--line); }
@@ -369,6 +400,18 @@ h3.row, b.row, h2.row { gap: 8px; display: flex; align-items: center; }
 .camera-review { color:var(--ink) }
 .camera-review .modal { grid-template-columns:minmax(0,1fr) }
 .camera-review .modal > .card { width:min(1220px,100%); max-height:94dvh }
+
+/* Toplu öğrenci karne QR kartları (A4 3x8 = 24 kesilebilir kart, sınıf sınıf ayrı) */
+.qr-page { padding: 7mm 8mm; }
+.qr-head { display: flex; align-items: center; gap: 8px; font-size: 8.5pt; color: #555; padding-bottom: 2.5mm; margin-bottom: 2.5mm; border-bottom: 1px solid #ddd; }
+.qr-head b { font-size: 10.5pt; color: #111; }
+.qr-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.2mm; }
+.qr-card { display: flex; align-items: center; gap: 2.2mm; padding: 2.2mm 2.8mm; border: 1px dashed #999; border-radius: 1.5mm; height: 31.8mm; box-sizing: border-box; break-inside: avoid; background: #fff; color: #111; }
+.qr-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1.2mm; }
+.qr-org { font-size: 6.5pt; color: #666; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qr-name { font-size: 8.8pt; font-weight: 700; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.qr-meta { font-size: 7.4pt; color: #333; white-space: nowrap; }
+@media print { .qr-page:last-child { break-after: auto; } }
 .form-board { display:grid; grid-template-columns:244px minmax(0,1fr); gap:18px; align-items:start }
 .form-list { position:relative; display:grid; grid-template-columns:minmax(0,1fr); gap:7px; max-height:65vh; overflow:auto; padding-right:4px }
 .form-line { display:flex; align-items:center; border:1px solid var(--line); border-radius:10px; background:var(--paper) }
