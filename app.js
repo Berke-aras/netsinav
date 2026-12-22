@@ -1,5 +1,5 @@
 import { stableFrame } from './scan-check.js';
-import { PdfBatch, inspect, ReviewFields } from './pdf-batch.js?v=20261221b';
+import { PdfBatch, inspect, ReviewFields, FormBoard } from './pdf-batch.js?v=20261222a';
 import { html, render, useState, useEffect, useRef, useMemo } from './vendor/preact-htm.js';
 import { TEMPLATES, fromTemplate, totalQ, score, OPTS, layout, isRight, assignBooklet, PLANS, SHOW_PRICES, BOOK_DEFAULTS, clampScale, paginateBooklet } from './core.js?v=20261216d';
 import { formSVG } from './form.js';
@@ -1457,7 +1457,13 @@ function Scanner({ exam }) {
   const [students, retryStudents, studentError] = useLoad(() => api('/students'));
   const [answers, retryAnswers, answerError] = useLoad(() => api(`/exams/${exam.id}/answers`));
   const [done, setDone] = useState(null), [recent, setRecent] = useState([]), [showLeft, setShowLeft] = useState(false), [torch, setTorch] = useState(null);
-  const [review, change] = useState(null), [uploading, upload] = useState(false);
+  const [forms, setForms] = useState([]), [selected, select] = useState(0);
+  const [checksOnly, filterChecks] = useState(false);
+  const [legacyRow, change] = useState(null);
+  const review = legacyRow || forms.find(x => x.n === selected);
+  const patchForm = (n, changes) => setForms(list => list.map(x => x.n === n ? { ...x,...changes } : x));
+  const updateQueued = (key, changes) => setForms(list => list.map(x => x.key === key ? { ...x,...changes } : x));
+  const [uploading, upload] = useState(false);
   const st = useRef({ last: '', students: [], known: new Set() });
   const s = st.current;
   const qkey = 'ns-queue-' + exam.id;
@@ -1490,8 +1496,9 @@ function Scanner({ exam }) {
         writeQueue(queue().filter(x => x.key !== item.key));
         if (!reason || reason === 'Zaten kayıtlı') s.known.add(item.no);
         refresh();
-        if (reason) { setRes({ bad:true, text:item.no + ' · ' + reason + '. Üzerine yazılmadı.' }); continue; }
+        if (reason) { updateQueued(item.key,{pending:false,conflict:reason}); setRes({ bad:true, text:item.no + ' · ' + reason + '. Üzerine yazılmadı.' }); continue; }
         const saved = { ...item, ...result.receipts[0] };
+        updateQueued(item.key,{ ...saved, pending:false, saved:true });
         setRecent(l => [saved, ...l].slice(0, 6));
         setRes({ item:saved, text:item.name + ' · ' + item.no + ' kaydedildi', sc:exam.key?.A?.trim() ? score(exam,item) : null });
       }
@@ -1505,10 +1512,12 @@ function Scanner({ exam }) {
     s.ready = true; refresh(); flush();
   }, [students, answers]);
   const undo = async item => {
-    if (s.undoing) return;
+    if (s.undoing || !confirm(item.no + ' numaralı öğrencinin kaydedilen cevapları silinsin mi?')) return;
     s.undoing = true;
     try {
-      await api(path + '/undo-scan', item);
+      const { scanRef, student_id, no, booklet, marks } = item;
+      await api(path + '/undo-scan', { scanRef, student_id, no, booklet, marks });
+      updateQueued(item.key,{ saved:false, ignore:true, scanRef:null, key:null });
       s.known.delete(item.no); refresh();
       setRecent(l => l.filter(x => x.key !== item.key));
       setRes(r => r?.item?.key === item.key ? null : r);
@@ -1530,12 +1539,40 @@ function Scanner({ exam }) {
       name:person.name, booklet:row.booklet, marks:row.marks };
     try { writeQueue([...rest, item]); }
     catch { setRes({ bad:true, text:'Cihaza yazılamadı. Depolama alanını kontrol edin.' }); return false; }
+    if (row.n) patchForm(row.n,{ ...item, pending:true, conflict:null });
     refresh(); beep(true); setFlash(true); setTimeout(() => setFlash(false), 450);
     setMsg('Okundu — sıradaki formu gösterin');
     flush(); return true;
   };
-  const ask = row => new Promise(resolve => { s.resolve = resolve; change(row); });
-  const finish = value => { if (!value) setMsg('Atlandı. Formu kadrajdan çıkarın.'); const resolve = s.resolve; s.resolve = null; change(null); resolve?.(value); };
+  const ask = row => new Promise(resolve => {
+    s.resolve = resolve; s.waiting = row.n; filterChecks(false);
+    if (row.legacy) change(row);
+    else select(row.n);
+  });
+  const finish = value => {
+    if (!value) setMsg('Kâğıdı kadrajdan çıkarın. İncelemek için Formlar’a dokunun.');
+    const resolve = s.resolve;
+    s.resolve = null; change(null); select(0); resolve?.(value);
+  };
+  const cameraIssue = row => row.error || row.conflict || (!row.no ? 'Öğrenciyi seçin' :
+    s.known.has(row.no) || queue().slice(row.legacy ? 1 : 0).some(x => x.no === row.no) ? 'Zaten kayıtlı' :
+    !row.booklet ? 'Kitapçık seçin' : !row.marks.trim() ? 'Cevap bulunamadı' : '');
+  const cameraState = row => row.ignore ? 'skip' : row.saved ? 'saved' : row.pending ? 'pending' : 'check';
+  const checks = forms.filter(x => cameraState(x) === 'check');
+  const openList = () => {
+    const target = checks[0] || forms.at(-1);
+    ask(target);
+  };
+  const removeForm = row => {
+    if (row.saved) return undo(row);
+    patchForm(row.n,{ignore:!row.ignore});
+    if (row.ignore) select(row.n);
+    else if (checksOnly && row.n === selected) {
+      const next = checks.find(x => x.n !== row.n);
+      if (next) select(next.n);
+      else filterChecks(false);
+    }
+  };
   const handle = async (r, source, fileName, manual = false) => {
     if (!r.ok && !manual && !fileName) {
       stableFrame(s,r); s.last = ''; setOk(false);
@@ -1549,19 +1586,24 @@ function Scanner({ exam }) {
       s.last = s.signature;
     }
     const row = inspect(r, exam, s.students);
-    if (row.error) { setOk(false); setMsg(row.error); return false; }
+    if (row.error && !fileName && !manual) { setOk(false); setMsg(row.error); return false; }
     if (!row.checkStudent && row.no && (s.known.has(row.no) || queue().some(x => x.no === row.no))) {
       setMsg(row.no + ' zaten okundu. Kayıt korundu.'); return false;
     }
     setOk(r.ok);
-    if (row.approved && !manual && !s.verifyAll) return submit(row);
+
     const snap = document.createElement('canvas');
     const width = source.videoWidth || source.width, height = source.videoHeight || source.height;
     const scale = Math.min(1,1600 / Math.max(width,height));
     snap.width = width * scale; snap.height = height * scale;
     snap.getContext('2d').drawImage(source,0,0,snap.width,snap.height);
+    s.sequence = (s.sequence || 0) + 1;
+    const form = { ...row, n:s.sequence, fileName, preview:snap.toDataURL('image/jpeg',.85) };
+    setForms(list => [...list,form]);
+    if (row.approved && !manual && !s.verifyAll) return submit(form);
+    if (fileName && !s.verifyAll) return true;
     beep(false); setMsg('Formu kontrol edin');
-    return ask({ ...row, fileName, preview:snap.toDataURL('image/jpeg',.9) });
+    return ask(form);
   };
   useEffect(() => {
     let stream, stop = false, timer;
@@ -1614,7 +1656,7 @@ function Scanner({ exam }) {
       finally { bmp?.close(); }
     }
     s.upload = false; upload(false);
-    setMsg((fs.length - failed.length) + '/' + fs.length + ' fotoğraf işleme alındı');
+    setMsg((fs.length - failed.length) + '/' + fs.length + ' fotoğraf işleme alındı · Formlar listesini kontrol edin.');
     if (failed.length) alert('İşleme alınmayan fotoğraflar\n' + failed.join('\n'));
   };
   const capture = async () => {
@@ -1625,20 +1667,35 @@ function Scanner({ exam }) {
     } catch (e) { toast(e, 1); }
   };
   const toggleTorch = async () => { try { await track.current.applyConstraints({ advanced: [{ torch: !torch }] }); setTorch(!torch); } catch { toast('Flaş açılamadı', 1); } };
+  const guardExit = e => {
+    if (checks.length && !confirm('İncelenecek formlar kaybolacak. Çıkılsın mı?')) e.preventDefault();
+  };
   return html`<div class="scan">
-    ${review && html`<div style="color:var(--ink)"><${Modal} title=${review.fileName || (review.manual ? 'Form okunamadı · Elle girin' : 'Formu kontrol edin')} onClose=${() => finish(false)}>
-      ${review.preview && html`<img src=${review.preview} style="width:100%" alt="Okunan form"/>`}
-      <${ReviewFields} r=${review} students=${s.students} exam=${exam} patch=${(_,v) => change(x => ({ ...x,...v }))}
-        problem=${!review.no ? 'Öğrenciyi seçin' : s.known.has(review.no) || queue().slice(review.legacy ? 1 : 0).some(x => x.no === review.no) ? 'Zaten kayıtlı' :
-          !review.booklet ? 'Kitapçık seçin' : !review.marks.trim() ? 'Cevap bulunamadı' : ''}
-        label="Kontrol ettim, kaydet" approve=${() => { if (submit(review, review.legacy)) finish(true); }}/>
+    ${review && html`<div class="camera-review"><${Modal} title=${review.legacy ? 'Kaydı doğrulayın' : 'Formlar · '+forms.length} onClose=${() => finish(false)}>
+      ${review.legacy ? html`<${ReviewFields} r=${review} students=${s.students} exam=${exam} patch=${(_,v) => change(x => ({ ...x,...v }))}
+        problem=${cameraIssue(review)} label="Kontrol ettim, kaydet" approve=${() => { if (submit(review,review.legacy)) finish(true); }}/>` :
+        html`<div class="small">Görüntüler ve inceleme bekleyen formlar, tarama sayfasından ayrıldığınızda silinir.</div>
+        <div class="row">
+          <button class=${checksOnly ? '' : 'primary'} onClick=${() => filterChecks(false)}>Tümü (${forms.length})</button>
+          <button class=${checksOnly ? 'primary' : ''} disabled=${!checks.length} onClick=${() => {
+            filterChecks(true);
+            if (!checks.includes(review)) select(checks[0].n);
+          }}>İncelenecek (${checks.length})</button>
+        </div>
+        <${FormBoard} rows=${checksOnly ? checks : forms} selected=${selected} select=${select} students=${s.students}
+          state=${cameraState} issue=${x => cameraIssue(x) || x.warnings.join(' · ') || 'Onay bekliyor'} remove=${removeForm}>
+          ${!review.error && html`<${ReviewFields} r=${review} students=${s.students} exam=${exam} patch=${(r,v) => patchForm(r.n,v)}
+            problem=${cameraIssue(review)} label="Kontrol ettim, kaydet" approve=${() => {
+              if (submit(review)) finish(selected === s.waiting);
+            }}/>`}
+        </${FormBoard}>`}
       ${review.legacy && html`<button onClick=${() => {
         if (!confirm('Bu bekleyen form cihazdan kaldırılsın mı?')) return;
         writeQueue(queue().slice(1)); refresh(); finish(false); setRes(null); flush();
       }}>Bekleyen formu kaldır</button>`}
-      <button onClick=${() => finish(false)}>Kaydetmeden geç</button>
+      <button onClick=${() => finish(false)}>${review.legacy ? 'Kaydetmeden geç' : 'Kameraya dön'}</button>
     </${Modal}></div>`}
-    <div class="bar2"><a class="btn" href=${'#/sinav/' + exam.id + '/sonuc'}>← Bitir</a>
+    <div class="bar2"><a class="btn" onClick=${guardExit} href=${'#/sinav/' + exam.id + '/sonuc'}>← Bitir</a>
       <div class="grow" style="min-width:0"><b style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${exam.name}</b><span class="small" style="opacity:.7">${pending ? `${pending} form bekliyor` : !done ? 'Listeler yükleniyor…' : 'Şüpheli formlar onay bekler'}</span></div>
       ${(studentError || answerError) && html`<button onClick=${() => { retryStudents(); retryAnswers(); }}>Liste alınamadı · Tekrar dene</button>`}
       ${pending > 0 && html`<button onClick=${flush}>Gönder</button>`}
@@ -1655,9 +1712,10 @@ function Scanner({ exam }) {
         </div>`}
     </div>
     <div class="bar2">
+      ${forms.length > 0 && html`<button disabled=${uploading} onClick=${openList}>Formlar (${forms.length}) · ${checks.length} incelenecek</button>`}
       <button disabled=${!done || uploading || !students?.length || !track.current} onClick=${capture}>${ok ? 'Yakala ve incele' : 'Yakala / Elle gir'}</button>
       <label class="small"><input type="checkbox" style="width:auto" onChange=${e => { s.verifyAll = e.target.checked; }}/> Her formu onayla</label>
-      <a class="btn" href=${'#/sinav/' + exam.id + '/pdf'}>PDF ile okut</a>
+      <a class="btn" onClick=${guardExit} href=${'#/sinav/' + exam.id + '/pdf'}>PDF ile okut</a>
       <label class="btn">${ic('image')} Fotoğraf yükle<input type="file" accept="image/*" multiple hidden disabled=${!done || uploading || !students?.length} onChange=${files}/></label>
       ${torch != null && html`<button onClick=${toggleTorch}>${ic('zap')} ${torch ? 'Flaşı kapat' : 'Flaş'}</button>`}
       <span class="grow"></span>

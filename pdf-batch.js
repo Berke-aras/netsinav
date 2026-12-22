@@ -48,6 +48,50 @@ function Preview({ doc, n }) {
     : html`<canvas ref=${ref} style="width:100%;height:auto" aria-label=${'Sayfa ' + n}/>`;
 }
 
+export function FormBoard({ rows, selected, select, state, issue, remove, students, doc, children }) {
+  const [zoom, enlarge] = useState(false);
+  const list = useRef();
+  const r = rows.find(x => x.n === selected);
+  const names = new Map(students.map(x => [x.no,x.name]));
+  useEffect(() => {
+    const el = list.current?.querySelector('[aria-current=true]');
+    if (el) list.current.scrollTop = el.offsetTop - list.current.clientHeight / 2 + el.offsetHeight / 2;
+
+    enlarge(false);
+  }, [selected]);
+  return html`<div class="form-board">
+    <div class="form-list" ref=${list} aria-label="Form listesi">
+      ${rows.map(x => {
+        const status = state(x), check = status === 'check', skipped = status === 'skip';
+        const action = skipped ? 'Geri al' : status === 'saved' ? 'Kaydı sil' : 'Listeden çıkar';
+        return html`<div class="form-line" key=${x.n} aria-current=${String(x.n === selected)}>
+          <button class="form-pick" data-form=${x.n} onClick=${() => select(x.n)}>
+            <strong>#${x.n}</strong><span class=${'form-tag '+status}>${check ? 'İNCELENECEK' : skipped ? 'ÇIKARILDI' : 'OKUNDU'}</span>
+            <small>${names.get(x.no) || x.no || x.raw || x.fileName || 'Form'}${check ? ' · '+issue(x) : status === 'saved' ? ' · Kaydedildi' : status === 'pending' ? ' · Gönderim bekliyor' : ''}</small>
+          </button>
+          ${status !== 'pending' && (status !== 'saved' || x.scanRef) && html`<button class="form-remove" title=${action} aria-label=${action+' #'+x.n} onClick=${() => remove(x)}>
+            ${skipped ? '↶' : html`<svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>`}
+          </button>`}
+        </div>`;
+      })}
+    </div>
+    ${!r ? html`<p>Görüntülemek için listeden bir form seçin.</p>` : html`<div class="form-detail">
+      <div class="row"><strong class="grow">${doc ? 'Sayfa' : 'Form'} ${r.n} · ${r.fileName || names.get(r.no) || r.raw || 'Önizleme'}</strong>
+        <button onClick=${() => enlarge(!zoom)}>${zoom ? 'Sığdır' : 'Büyüt'}</button>
+        ${doc && html`<button onClick=${() => select(0)}>Kapat</button>`}
+      </div>
+      <div class="form-columns" key=${r.n}>
+        <div class="form-image"><div style=${zoom ? 'width:220%' : ''}>${doc ? html`<${Preview} doc=${doc} n=${r.n}/>` : html`<img src=${r.preview} alt="Okunan form"/>`}</div></div>
+        ${r.error ? html`<b class="bad">${r.error} · Kaydedilemez.</b>` : r.saved || r.pending || r.ignore ? html`<div class="stack">
+          <b>${r.ignore ? 'Listeden çıkarıldı' : r.saved ? 'Kaydedildi' : 'Gönderim bekliyor'}</b>
+          <div>${r.no} · ${names.get(r.no)} · ${r.booklet} kitapçığı</div>
+          <div class="form-marks">${[...r.marks].map((v,i) => html`<span>${i+1}. <b>${v===' '?'–':v}</b></span>`)}</div>
+        </div>` : children}
+      </div>
+    </div>`}
+  </div>`;
+}
+
 export function PdfBatch({ exam, api, loadPdfjs, reload }) {
   const task = useRef(), stop = useRef(false), doc = useRef();
   const [rows, setRows] = useState([]), [students, roster] = useState([]), [existing, taken] = useState(new Set());
@@ -62,7 +106,7 @@ export function PdfBatch({ exam, api, loadPdfjs, reload }) {
     freq.get(r.no) > 1 ? 'Aynı öğrenci birden fazla sayfada' :
     r.manual && !r.no ? 'Form okunamadı · Elle girin' :
     !r.no ? 'Öğrenciyi seçin' : !r.booklet ? 'Kitapçığı seçin' :
-    !r.marks.trim() ? 'Cevap bulunamadı' : !r.approved ? (r.suspect?.length ? r.suspect.length + ' şüpheli cevap' : 'Kontrol gerekli') : '');
+    !r.marks.trim() ? 'Cevap bulunamadı' : !r.approved ? (r.suspect?.length ? r.suspect.filter(n => !r.resolved?.[n]).length + ' soru · Onay bekliyor' : 'Kontrol gerekli') : '');
   const state = r => r.saved ? 'saved' : r.ignore ? 'skip' : issue(r) ? 'check' : 'ready';
   const ready = rows.filter(r => state(r) === 'ready');
   const checks = rows.filter(r => state(r) === 'check').length;
@@ -94,12 +138,13 @@ export function PdfBatch({ exam, api, loadPdfjs, reload }) {
       }
       canvas.width = canvas.height = 0;
       setRows(result);
-      const seen = new Set(answers.map(a => a.student_no));
-      const attention = result.some(row => {
-        if (!row.approved || seen.has(row.no)) return true;
-        seen.add(row.no); return false;
-      });
-      if (attention) show('check');
+      const seen = new Set(answers.map(a => a.student_no)), duplicates = new Set();
+      for (const x of result) {
+        if (seen.has(x.no)) duplicates.add(x.no);
+        seen.add(x.no);
+      }
+      const first = result.find(x => !x.approved || duplicates.has(x.no));
+      edit(first?.n || result[0]?.n || 0);
       if (stop.current) note('Durduruldu. ' + result.length + ' / ' + pdf.numPages + ' sayfa incelendi.');
     } catch (err) {
       await task.current?.destroy().catch(() => {});
@@ -110,7 +155,7 @@ export function PdfBatch({ exam, api, loadPdfjs, reload }) {
   }
 
   async function save() {
-    if (!ready.length || busy || open) return;
+    if (!ready.length || busy) return;
     work('Kaydediliyor…'); note(''); edit(0);
     try {
       const batch = ready.map(({ no, booklet, marks }) => ({ no, student_id: names.get(no).id, booklet, marks }));
@@ -119,8 +164,9 @@ export function PdfBatch({ exam, api, loadPdfjs, reload }) {
       for (const no of result.rejected) skipped.set(no, 'Okuma hakkı doldu');
       if (result.saved + skipped.size !== batch.length) throw Error('Kayıt sayısını Okunan formlar bölümünden doğrulayın.');
       const submitted = new Set(ready);
+      const refs = new Map(result.receipts.map(x => [x.no,x.scanRef]));
       setRows(rows.map(r => !submitted.has(r) ? r : skipped.has(r.no) ?
-        { ...r, conflict: skipped.get(r.no) } : { ...r, saved: true }));
+        { ...r, conflict: skipped.get(r.no) } : { ...r, saved:true, scanRef:refs.get(r.no), student_id:names.get(r.no).id }));
       taken(new Set([...existing, ...ready.filter(r => !skipped.has(r.no)).map(r => r.no)]));
       note(result.saved + ' form kaydedildi. ' + result.errors.join(' ')); show(checks || skipped.size ? 'check' : 'all'); reload();
     } catch (err) { note(err.message + ' Kayıtları kontrol edip tekrar deneyin.'); }
@@ -128,6 +174,31 @@ export function PdfBatch({ exam, api, loadPdfjs, reload }) {
   }
 
 
+  const visible = rows.filter(r => open === r.n || filter === 'all' || state(r) === filter);
+  const current = rows.find(r => r.n === open);
+  async function remove(r) {
+    if (busy) return;
+    if (r.saved) {
+      if (!confirm(r.no + ' numaralı öğrencinin kaydedilen cevapları silinsin mi?')) return;
+      work('Kayıt siliniyor…');
+      try {
+        const { scanRef, student_id, no, booklet, marks } = r;
+        await api(path + '/undo-scan', { scanRef, student_id, no, booklet, marks });
+        taken(prev => { const next = new Set(prev); next.delete(no); return next; });
+        patch(r,{ saved:false, ignore:true, scanRef:null });
+        note('Kayıt silindi. Çıkarılanlar listesinden formu geri alıp yeniden kaydedebilirsiniz.'); reload();
+      } catch (err) { note(err.message); return; }
+      finally { work(''); }
+    } else {
+      patch(r,{ ignore:!r.ignore });
+      note(r.ignore ? 'Form listeye geri alındı.' : 'Form çıkarıldı. Çıkarılanlar filtresinden geri alabilirsiniz.');
+    }
+    if (open === r.n) edit(0);
+  }
+  const approveRow = () => {
+    patch(current,{ approved:true });
+    edit(rows.find(x => x.n !== open && state(x) === 'check' && (filter === 'all' || filter === 'check'))?.n || 0);
+  };
   return html`<section class="card stack">
     <h2 style="margin:0">PDF ile toplu okuma</h2>
     <div>Bu sınavın NetSınav optiklerini tek PDF olarak tarayın. Her sayfada bir form ve dört siyah köşe tam görünsün. 300 dpi önerilir.</div>
@@ -135,30 +206,22 @@ export function PdfBatch({ exam, api, loadPdfjs, reload }) {
       <span style="overflow-wrap:anywhere">${name}</span></div>
     <div class="small mute">PDF cihazınızda okunur. Yalnızca kaydettiğiniz cevaplar gönderilir. Mevcut kayıtlar korunur.</div>
     ${busy && html`<div class="row" role="status">${busy}${busy.startsWith('Okunuyor') && html`<progress value=${progress} max="1"/><button onClick=${() => stop.current = true}>Durdur</button>`}</div>`}
-    ${rows.length > 0 && !busy && html`<div class="small mute">Hazır formları topluca kaydedin. “Kontrol gerekli” listesinde yalnızca sorunlu sayfalar görünür. Silik veya çift işaretli sorularda doğru seçeneği, boş ya da çift işaret durumunu belirtin. Tekrarlanan sayfalardan fazlasını “Atla” ile çıkarın. Sayfadan ayrılırsanız kaydedilmemiş düzeltmeler kaybolur.</div>`}
+    ${rows.length > 0 && !busy && html`<div class="small mute">Hazır formları topluca kaydedin. “Kontrol gerekli” listesinde yalnızca sorunlu sayfalar görünür. Silik veya çift işaretli sorularda doğru seçeneği, boş ya da çift işaret durumunu belirtin. Tekrarlanan sayfaları çöp kutusuyla çıkarın. Sayfadan ayrılırsanız kaydedilmemiş düzeltmeler kaybolur.</div>`}
     ${message && html`<div class="card hint" role="status">${message}</div>`}
     ${rows.length > 0 && html`<div class="row">
       <select aria-label="Sayfaları filtrele" value=${filter} onChange=${e => { show(e.target.value); edit(0); }}>
         <option value="all">Tümü (${rows.length})</option><option value="check">Kontrol gerekli (${checks})</option>
         <option value="ready">Hazır (${ready.length})</option><option value="saved">Kaydedilenler (${rows.filter(r => r.saved).length})</option>
-        <option value="skip">Atlananlar (${rows.filter(r => r.ignore).length})</option></select>
+        <option value="skip">Çıkarılanlar (${rows.filter(r => r.ignore).length})</option></select>
       <span class="grow">${ready.length} hazır · ${checks} kontrol gerekli</span>
-      <button class="btn primary" disabled=${!!busy || !ready.length || !!open} onClick=${save}>Hazır olan ${ready.length} formu kaydet</button>
+      <button class="btn primary" disabled=${!!busy || !ready.length} onClick=${save}>Hazır olan ${ready.length} formu kaydet</button>
       <a href=${'#/sinav/' + exam.id + '/cevap'}>Okunan formlar</a></div>
       ${filter === 'check' && !checks && html`<p role="status">Kontrol bekleyen sayfa kalmadı.</p>`}
-      ${rows.filter(r => open === r.n || filter === 'all' || state(r) === filter).map(r => html`
-        <div class="stack" key=${r.n} style="border-top:1px solid #8884;padding-top:12px">
-          <div class="row"><b>Sayfa ${r.n}</b><span class="grow">${names.get(r.no)?.name} ${r.no || r.raw}
-            ${r.marks && ' · ' + (r.booklet || '?') + ' · ' + r.marks.replace(/ /g,'').length + '/' + totalQ(exam) + ' işaretli'}</span>
-            <b>${r.saved ? 'Kaydedildi' : r.ignore ? 'Atlandı' : issue(r) || 'Hazır'}</b>
-            ${!r.saved && !busy && html`<button onClick=${() => edit(open === r.n ? 0 : r.n)}>${open === r.n ? 'Kapat' : r.manual ? 'Elle gir' : 'İncele'}</button>
-              <button onClick=${() => { patch(r, { ignore: !r.ignore }); edit(0); }}>${r.ignore ? 'Geri al' : 'Atla'}</button>`}</div>
-          ${open === r.n && html`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;align-items:start">
-            <${Preview} doc=${doc.current} n=${r.n}/>
-            ${r.error ? html`<p>Bu sayfa kaydedilmeyecek. Doğru sınavı ve köşe işaretlerini kontrol edin.</p>` : html`<${ReviewFields} r=${r} students=${students} exam=${exam} patch=${patch}
-              problem=${issue({ ...r, approved:true })} approve=${() => { patch(r, { approved:true }); edit(0); }}/>` }
-          </div>`}
-        </div>`)}
+      ${!busy && visible.length > 0 && html`<${FormBoard} rows=${visible} selected=${open} select=${edit} state=${state}
+        issue=${issue} remove=${remove} students=${students} doc=${doc.current}>
+        ${current && !current.error && html`<${ReviewFields} r=${current} students=${students} exam=${exam} patch=${patch}
+          problem=${issue({ ...current, approved:true })} approve=${approveRow}/>`}
+      </${FormBoard}>`}
     `}
   </section>`;
 }
@@ -186,7 +249,7 @@ export function ReviewFields({ r, students, exam, patch, problem, approve, label
     confirmBlanks && !r.blanksConfirmed ? 'Kalan boşları doğrulayın' : '');
   return html`<div class="stack">
     ${r.warnings.length > 0 && html`<b>${r.warnings.join(' · ')}</b>`}
-    ${all || r.checkStudent || !student || r.conflict ? html`<label>Öğrenci · Okunan numara ${r.raw || 'yok'}
+    ${all || r.checkStudent || !student || r.conflict || problem === 'Zaten kayıtlı' || problem?.startsWith('Aynı öğrenci') ? html`<label>Öğrenci · Okunan numara ${r.raw || 'yok'}
       <select aria-label="Öğrenci" value=${r.no} onChange=${e => edit({ no:e.target.value, conflict:'' })}>
         <option value="">Seçin</option>${students.map(s => html`<option value=${s.no}>${s.no} · ${s.name}</option>`)}
       </select></label>` : html`<b>${student.no} · ${student.name}</b>`}
