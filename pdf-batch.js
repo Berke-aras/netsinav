@@ -92,7 +92,60 @@ export function FormBoard({ rows, selected, select, state, issue, remove, studen
   </div>`;
 }
 
+// The original values stay in the open tab. Only aggregate differences leave the review UI.
+export function trackForm(row, channel, duplicate = false) {
+  const attempt = Array.from(crypto.getRandomValues(new Uint8Array(16)),x => x.toString(16).padStart(2,'0')).join('');
+  return { ...row, original:{ attempt, channel, duplicate, issue:!row.approved || duplicate,
+    no:row.no, booklet:row.booklet, marks:row.marks || '', revision:0 } };
+}
+export function scanStat(row) {
+  const o = row.original;
+  if (!o) return;
+  const different = [...(row.marks || '')].filter((v,i) => o.marks[i] !== v).length;
+  const suspect = new Set(row.suspect || []);
+  const manual = row.manual || row.emptySheet;
+  return { attempt:o.attempt, channel:o.channel, revision:++o.revision, issue:+o.issue,
+    unreadable:+!!row.manual, wrong_exam:+!!row.error, duplicate:+o.duplicate,
+    identity_issue:+!!row.checkStudent, booklet_issue:+!!row.checkBooklet,
+    suspicious:suspect.size, confirmed:[...suspect].filter(n => row.resolved?.[n]).length,
+    changed:manual ? 0 : different, entered:manual ? different : 0,
+    identity_edit:+!!(row.no && row.no !== o.no), booklet_edit:+!!(row.booklet && row.booklet !== o.booklet),
+    removed:+!!row.ignore };
+}
+export function useScanStats(api, examId) {
+  const state = useRef({ pending:new Map() }).current;
+  const send = async () => {
+    clearTimeout(state.timer);
+    if (state.busy || !state.pending.size) return;
+    state.busy = true;
+    try {
+      while (state.pending.size) {
+        const batch = Array.from(state.pending.values()).slice(0,100);
+        await api('/exams/'+examId+'/scan-stats',batch);
+        for (const x of batch) if (state.pending.get(x.attempt) === x) state.pending.delete(x.attempt);
+      }
+    } catch {
+      // Never interrupt scanning. Retry on reconnect or the next edit.
+      if (!state.closed) state.timer = setTimeout(send,15000);
+    } finally { state.busy = false; }
+  };
+  useEffect(() => {
+    addEventListener('online',send); addEventListener('pagehide',send);
+    return () => {
+      state.closed = true; removeEventListener('online',send); removeEventListener('pagehide',send); send();
+    };
+  },[]);
+  return row => {
+    const x = scanStat(row);
+    if (!x) return;
+    state.pending.set(x.attempt,x);
+    if (state.pending.size >= 100) send();
+    else if (!state.busy) { clearTimeout(state.timer); state.timer = setTimeout(send,300); }
+  };
+}
+
 export function PdfBatch({ exam, api, loadPdfjs, reload }) {
+  const log = useScanStats(api,exam.id);
   const task = useRef(), stop = useRef(false), doc = useRef();
   const [rows, setRows] = useState([]), [students, roster] = useState([]), [existing, taken] = useState(new Set());
   const [busy, work] = useState(''), [message, note] = useState(''), [name, title] = useState('');
@@ -110,7 +163,10 @@ export function PdfBatch({ exam, api, loadPdfjs, reload }) {
   const state = r => r.saved ? 'saved' : r.ignore ? 'skip' : issue(r) ? 'check' : 'ready';
   const ready = rows.filter(r => state(r) === 'ready');
   const checks = rows.filter(r => state(r) === 'check').length;
-  const patch = (r, changes) => setRows(list => list.map(x => x.n === r.n ? { ...x, ...changes } : x));
+  const patch = (r, changes) => {
+    log({ ...r,...changes });
+    setRows(list => list.map(x => x.n === r.n ? { ...x,...changes } : x));
+  };
 
   async function start(e) {
     const file = e.target.files[0]; e.target.value = '';
@@ -137,12 +193,15 @@ export function PdfBatch({ exam, api, loadPdfjs, reload }) {
         await new Promise(resolve => setTimeout(resolve, 0));
       }
       canvas.width = canvas.height = 0;
-      setRows(result);
+
       const seen = new Set(answers.map(a => a.student_no)), duplicates = new Set();
       for (const x of result) {
         if (seen.has(x.no)) duplicates.add(x.no);
         seen.add(x.no);
       }
+      const tracked = result.map(x => trackForm(x,'pdf',!!x.no && duplicates.has(x.no)));
+      tracked.forEach(log);
+      setRows(tracked);
       const first = result.find(x => !x.approved || duplicates.has(x.no));
       edit(first?.n || result[0]?.n || 0);
       if (stop.current) note('Durduruldu. ' + result.length + ' / ' + pdf.numPages + ' sayfa incelendi.');
@@ -158,7 +217,7 @@ export function PdfBatch({ exam, api, loadPdfjs, reload }) {
     if (!ready.length || busy) return;
     work('Kaydediliyor…'); note(''); edit(0);
     try {
-      const batch = ready.map(({ no, booklet, marks }) => ({ no, student_id: names.get(no).id, booklet, marks }));
+      const batch = ready.map(r => ({ no:r.no, student_id:names.get(r.no).id, booklet:r.booklet, marks:r.marks, stat:scanStat(r) }));
       const result = await api(path + '/scan-answers', batch);
       const skipped = new Map(result.skipped.map(x => [x.no, x.reason]));
       for (const no of result.rejected) skipped.set(no, 'Okuma hakkı doldu');
@@ -204,7 +263,7 @@ export function PdfBatch({ exam, api, loadPdfjs, reload }) {
     <div>Bu sınavın NetSınav optiklerini tek PDF olarak tarayın. Her sayfada bir form ve dört siyah köşe tam görünsün. 300 dpi önerilir.</div>
     <div class="row"><label class="btn primary">${rows.length ? 'Yeni PDF seç' : 'PDF seç'}<input type="file" hidden accept="application/pdf,.pdf" disabled=${!!busy} onChange=${start}/></label>
       <span style="overflow-wrap:anywhere">${name}</span></div>
-    <div class="small mute">PDF cihazınızda okunur. Yalnızca kaydettiğiniz cevaplar gönderilir. Mevcut kayıtlar korunur.</div>
+    <div class="small mute">PDF cihazınızda kalır. Kaydedilen cevaplar ile okuma ve düzeltme sayıları sunucuya gönderilir. Mevcut kayıtlar korunur.</div>
     ${busy && html`<div class="row" role="status">${busy}${busy.startsWith('Okunuyor') && html`<progress value=${progress} max="1"/><button onClick=${() => stop.current = true}>Durdur</button>`}</div>`}
     ${rows.length > 0 && !busy && html`<div class="small mute">Hazır formları topluca kaydedin. “Kontrol gerekli” listesinde yalnızca sorunlu sayfalar görünür. Silik veya çift işaretli sorularda doğru seçeneği, boş ya da çift işaret durumunu belirtin. Tekrarlanan sayfaları çöp kutusuyla çıkarın. Sayfadan ayrılırsanız kaydedilmemiş düzeltmeler kaybolur.</div>`}
     ${message && html`<div class="card hint" role="status">${message}</div>`}

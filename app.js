@@ -1,5 +1,5 @@
 import { stableFrame } from './scan-check.js';
-import { PdfBatch, inspect, ReviewFields, FormBoard } from './pdf-batch.js?v=20261222a';
+import { PdfBatch, inspect, ReviewFields, FormBoard, trackForm, scanStat, useScanStats } from './pdf-batch.js?v=20261222b';
 import { html, render, useState, useEffect, useRef, useMemo } from './vendor/preact-htm.js';
 import { TEMPLATES, fromTemplate, totalQ, score, OPTS, layout, isRight, assignBooklet, PLANS, SHOW_PRICES, BOOK_DEFAULTS, clampScale, paginateBooklet } from './core.js?v=20261216d';
 import { formSVG } from './form.js';
@@ -42,7 +42,7 @@ async function api(path, body, method) {
       const h = body !== undefined ? { 'Content-Type': 'application/json' } : {};
       if (getTok()) h.Authorization = 'Bearer ' + getTok();
       r = await fetch(API + '/api' + path, { method: method || (body !== undefined ? 'POST' : 'GET'),
-        keepalive: method === 'DELETE', headers: h, body: body !== undefined ? JSON.stringify(body) : undefined });
+        keepalive: method === 'DELETE' || path.endsWith('/scan-stats'), headers: h, body: body !== undefined ? JSON.stringify(body) : undefined });
       break;
     } catch {
       // bağlantı koptu: başka kapıyı (ör. okul ağında Cloudflare) seçip tekrar dene
@@ -1452,6 +1452,7 @@ function Ring({ v, max }) {
     <text x="23" y="27" text-anchor="middle" font-size="11" fill="#fff" font-weight="700">${v}</text></svg>`;
 }
 function Scanner({ exam }) {
+  const log = useScanStats(api,exam.id);
   const vid = useRef(), cv = useRef(), track = useRef();
   const [msg, setMsg] = useState('Kamera açılıyor…'), [res, setRes] = useState(null), [ok, setOk] = useState(false), [flash, setFlash] = useState(false);
   const [students, retryStudents, studentError] = useLoad(() => api('/students'));
@@ -1535,7 +1536,7 @@ function Scanner({ exam }) {
       setRes({ bad:true, text:person.name + ' · Önceden okundu. Kayıt korundu.' });
       return false;
     }
-    const item = { checked:true, key:Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'), student_id:person.id, no:person.no,
+    const item = { checked:true, stat:scanStat(row), key:Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'), student_id:person.id, no:person.no,
       name:person.name, booklet:row.booklet, marks:row.marks };
     try { writeQueue([...rest, item]); }
     catch { setRes({ bad:true, text:'Cihaza yazılamadı. Depolama alanını kontrol edin.' }); return false; }
@@ -1565,6 +1566,7 @@ function Scanner({ exam }) {
   };
   const removeForm = row => {
     if (row.saved) return undo(row);
+    log({ ...row,ignore:!row.ignore });
     patchForm(row.n,{ignore:!row.ignore});
     if (row.ignore) select(row.n);
     else if (checksOnly && row.n === selected) {
@@ -1585,9 +1587,12 @@ function Scanner({ exam }) {
       if (manual) stableFrame(s,r);
       s.last = s.signature;
     }
-    const row = inspect(r, exam, s.students);
+    const inspected = inspect(r, exam, s.students);
+    const duplicate = !!(!inspected.checkStudent && inspected.no && (s.known.has(inspected.no) || queue().some(x => x.no === inspected.no)));
+    const row = trackForm(inspected,fileName ? 'photo' : 'camera',duplicate);
+    log(row);
     if (row.error && !fileName && !manual) { setOk(false); setMsg(row.error); return false; }
-    if (!row.checkStudent && row.no && (s.known.has(row.no) || queue().some(x => x.no === row.no))) {
+    if (duplicate) {
       setMsg(row.no + ' zaten okundu. Kayıt korundu.'); return false;
     }
     setOk(r.ok);
@@ -1674,7 +1679,7 @@ function Scanner({ exam }) {
     ${review && html`<div class="camera-review"><${Modal} title=${review.legacy ? 'Kaydı doğrulayın' : 'Formlar · '+forms.length} onClose=${() => finish(false)}>
       ${review.legacy ? html`<${ReviewFields} r=${review} students=${s.students} exam=${exam} patch=${(_,v) => change(x => ({ ...x,...v }))}
         problem=${cameraIssue(review)} label="Kontrol ettim, kaydet" approve=${() => { if (submit(review,review.legacy)) finish(true); }}/>` :
-        html`<div class="small">Görüntüler ve inceleme bekleyen formlar, tarama sayfasından ayrıldığınızda silinir.</div>
+        html`<div class="small">Görüntüler bu sayfada kalır. Okuma ve düzeltme sayıları sunucuya gönderilir.</div>
         <div class="row">
           <button class=${checksOnly ? '' : 'primary'} onClick=${() => filterChecks(false)}>Tümü (${forms.length})</button>
           <button class=${checksOnly ? 'primary' : ''} disabled=${!checks.length} onClick=${() => {
@@ -1684,7 +1689,7 @@ function Scanner({ exam }) {
         </div>
         <${FormBoard} rows=${checksOnly ? checks : forms} selected=${selected} select=${select} students=${s.students}
           state=${cameraState} issue=${x => cameraIssue(x) || x.warnings.join(' · ') || 'Onay bekliyor'} remove=${removeForm}>
-          ${!review.error && html`<${ReviewFields} r=${review} students=${s.students} exam=${exam} patch=${(r,v) => patchForm(r.n,v)}
+          ${!review.error && html`<${ReviewFields} r=${review} students=${s.students} exam=${exam} patch=${(r,v) => { log({...r,...v}); patchForm(r.n,v); }}
             problem=${cameraIssue(review)} label="Kontrol ettim, kaydet" approve=${() => {
               if (submit(review)) finish(selected === s.waiting);
             }}/>`}
@@ -2212,6 +2217,29 @@ function auditText(a) {
   const [m, path] = a.action.split(' '), what = (path || '').replace('/api/', '').replace(/\/:\w+/g, '').replace(/\//g, ' › ');
   return ({ GET: 'Görüntüledi', POST: 'Ekledi/işlem yaptı', PUT: 'Değiştirdi', DELETE: 'Sildi' }[m] || m) + ': ' + what;
 }
+function ScanSummary() {
+  const [list,reload,err] = useLoad(() => api('/scan-summary'));
+  const channels = {pdf:'PDF',camera:'Kamera',photo:'Fotoğraf'};
+  return html`<details class="card stack">
+    <summary><b>Optik okuma özeti</b></summary>
+    <div class="row"><span class="grow small">Tarih, sınav ve kaynağa göre son 200 özet · Aynı kâğıt tekrar okutulursa yeni deneme sayılır. Bir formda birden fazla sorun olabilir.</span><button onClick=${reload}>Yenile</button></div>
+    ${err || !list ? html`<${Loading} err=${err}/>` : !list.length ? 'Henüz okuma özeti yok.' : html`
+      <div class="tbl-wrap" style="max-height:450px"><table>
+        <thead><tr><th>Tarih / Sınav</th><th>Kaynak</th><th>Deneme</th><th>İnceleme</th><th>Kaydedilen</th><th>Değişen cevap</th></tr></thead>
+        <tbody>${list.map(x => html`<tr>
+          <td style="white-space:normal;min-width:190px"><details><summary>${x.day.split('-').reverse().join('.')} · ${x.name}</summary>
+            <div class="small">Okunamayan form ${x.unreadable} · Tekrar ${x.duplicates} · Başka sınav ${x.wrongExam}<br/>
+            Öğrenci kontrolü ${x.identityIssues} · Numara değişimi/seçimi ${x.identityEdits}<br/>
+            Kitapçık kontrolü ${x.bookletIssues} · Değişim/seçim ${x.bookletEdits}<br/>
+            Şüpheli cevap ${x.suspicious} · Kontrol edilen ${x.confirmed} · Elle girilen ${x.entered}<br/>
+            Çıkarılan ${x.removed} · Sunucunun reddettiği ${x.rejected} · Kaydedilmeyen toplam ${x.forms-x.saved}</div>
+          </details></td>
+          <td>${channels[x.channel]}</td><td>${x.forms}</td><td>${x.issues}</td><td>${x.saved}</td><td>${x.changed}</td>
+        </tr>`)}</tbody>
+      </table></div>`}
+    <div class="small mute">Ayrıntılar için sınava dokunun. Değişen cevap sayısı ilk okumayla son seçim arasındaki farktır. Boş veya okunamayan forma elle girilenler ayrı sayılır. Yalnızca sunucuya ulaşan denemeler görünür.</div>
+  </details>`;
+}
 function AuditLog() {
   const [list] = useLoad(() => api('/audit'));
   return html`<details class="card"><summary><b>Erişim kaydı</b> <span class="mute small">— kim, ne zaman, ne yaptı (son 500 işlem, 1 yıl saklanır)</span></summary>
@@ -2258,7 +2286,7 @@ function Settings({ me, reloadMe }) {
     <div class="card stack"><h3 style="margin:0">Güvenlik</h3>
       <p class="small mute" style="margin:0">Oturumlar 7 gün sonra kendiliğinden kapanır. Telefonunuzu kaybettiyseniz ya da ortak bir bilgisayarda açık bıraktıysanız tüm oturumlarınızı kapatın.</p>
       <div><button onClick=${async () => { if (!confirm('Tüm cihazlardaki oturumlarınız kapatılsın mı? Bu cihazdan da çıkış yapılır.')) return; await api('/logout-all', {}); setTok(''); location.hash = '#/giris'; location.reload(); }}>${ic('logout')} Tüm cihazlardan çıkış yap</button></div></div>
-    ${admin && html`<${AuditLog}/>`}
+    ${admin && html`<${ScanSummary}/> <${AuditLog}/>`}
     ${admin && me.org.id === me.home.id && html`<${MyData} me=${me}/>`}
     ${nu && html`<${Modal} title="Yeni kullanıcı" onClose=${() => setNu(null)}><form class="stack" onSubmit=${async e => { e.preventDefault(); try { await api('/users', nu); setNu(null); reload(); toast('Eklendi'); } catch (x) { toast(x, 1); } }}>
       <label>Ad soyad<input required onInput=${e => setNu({ ...nu, name: e.target.value })}/></label><label>E-posta<input type="email" required onInput=${e => setNu({ ...nu, email: e.target.value })}/></label>
