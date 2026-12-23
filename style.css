@@ -357,6 +357,7 @@ h3.row, b.row, h2.row { gap: 8px; display: flex; align-items: center; }
 .kn-pill span { font-size: .76rem; opacity: .7; }
 .kn-pill.on { background: var(--ink); color: var(--card); border-color: var(--ink); }
 .kn-pill.on span { opacity: .85; }
+.kn-pill.warn-pill { border-color: var(--bad); color: var(--bad); background: rgba(220, 38, 38, .08); }
 .kn-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(270px, 100%), 1fr)); align-items: start; }
 .kn-grid.wide { grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); }
 .kn-q { border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: hidden; }

@@ -1,5 +1,5 @@
 import { stableFrame } from './scan-check.js';
-import { PdfBatch, inspect, ReviewFields, FormBoard, trackForm, scanStat, useScanStats } from './pdf-batch.js?v=20261222b';
+import { PdfBatch, inspect, ReviewFields, FormBoard, trackForm, scanStat, useScanStats } from './pdf-batch.js?v=20261223a';
 import { html, render, useState, useEffect, useRef, useMemo } from './vendor/preact-htm.js';
 import { TEMPLATES, fromTemplate, totalQ, score, OPTS, layout, isRight, assignBooklet, PLANS, SHOW_PRICES, BOOK_DEFAULTS, clampScale, paginateBooklet } from './core.js?v=20261216d';
 import { formSVG } from './form.js';
@@ -607,8 +607,58 @@ function OnlineSessions({ exam }) {
     <div class="tbl-wrap"><table><tbody>${open.map(x => html`<tr><td class="mono">${x.student_no}</td><td class="small mute">${new Date(x.at).toLocaleString('tr-TR')}</td>
       <td><button class="link" onClick=${async () => { await api(`/exams/${exam.id}/starts/${x.student_no}`, undefined, 'DELETE'); toast('Oturum sıfırlandı'); reload(); }}>Sıfırla</button></td></tr>`)}</tbody></table></div></details>`;
 }
+function MissingSummary({ exam, answeredNos, students }) {
+  const [open, setOpen] = useState(false), [br, setBr] = useState('');
+  const info = useMemo(() => {
+    if (!students?.length) return null;
+    const done = new Set(answeredNos || []);
+    const nat = (a, b) => a.localeCompare(b, 'tr', { numeric: true });
+    let pool = exam.grade ? students.filter(s => String(s.grade) === String(exam.grade)) : [];
+    if (!pool.length && done.size) {
+      const grades = new Set(students.filter(s => done.has(s.no)).map(s => String(s.grade || '')).filter(Boolean));
+      pool = grades.size ? students.filter(s => grades.has(String(s.grade || ''))) : students;
+    }
+    if (!pool.length) pool = students;
+    const byCls = new Map();
+    for (const s of pool) {
+      const k = [s.grade, s.branch].filter(Boolean).join('/') || 'Sınıfsız';
+      const g = byCls.get(k) || { cls: k, total: 0, ok: 0, miss: [] };
+      g.total++; done.has(s.no) ? g.ok++ : g.miss.push(s);
+      byCls.set(k, g);
+    }
+    const branches = [...byCls.keys()].sort(nat).map(k => byCls.get(k));
+    const missing = branches.flatMap(b => b.miss);
+    return { branches, missing, total: pool.length, ok: pool.length - missing.length };
+  }, [exam.grade, answeredNos, students]);
+  if (!info || !info.total) return null;
+  const shown = br ? info.missing.filter(s => ([s.grade, s.branch].filter(Boolean).join('/') || 'Sınıfsız') === br) : info.missing;
+  const exportMiss = () => downloadXlsx([['No', 'Ad Soyad', 'Sınıf', 'Şube'], ...shown.map(s => [s.no, s.name, s.grade, s.branch])], `${exam.name} okutulmayanlar`);
+  return html`<div class="card stack" style="padding:10px 14px;gap:8px">
+    <div class="row" style="gap:8px">
+      <b class="small">Şube kapsamı (${info.ok}/${info.total})</b>
+      <div class="row grow" style="gap:6px">${info.branches.map(b => {
+        const ratio = b.ok / b.total, low = b.miss.length > 0 && ratio < 0.65;
+        return html`<button type="button" class=${cls('kn-pill', low && 'warn-pill')} style="padding:3px 9px;font-size:.78rem" onClick=${() => { setBr(b.cls); setOpen(true); }} title=${`${b.cls}: ${b.ok} okundu, ${b.miss.length} eksik`}>${b.cls} <span>${b.ok}/${b.total}${b.miss.length ? ` · ${b.miss.length} eksik` : ' ✓'}</span></button>`;
+      })}</div>
+      ${info.missing.length > 0 && html`<button type="button" class="small-btn" onClick=${() => { setBr(''); setOpen(true); }}>Okutulmayanlar (${info.missing.length})</button>`}
+    </div>
+    ${open && html`<${Modal} title=${`Okutulmayan öğrenciler (${shown.length})`} onClose=${() => setOpen(false)}>
+      <div class="row">
+        <select value=${br} onChange=${e => setBr(e.target.value)} style="max-width:200px" aria-label="Şube">
+          <option value="">Tüm şubeler (${info.missing.length})</option>
+          ${info.branches.filter(b => b.miss.length).map(b => html`<option value=${b.cls}>${b.cls} (${b.miss.length} eksik)</option>`)}
+        </select>
+        <span class="grow"></span>
+        <button onClick=${exportMiss} disabled=${!shown.length}>${ic('download')} Excel indir</button>
+      </div>
+      ${!shown.length ? html`<p class="small mute">Bu şubede eksik öğrenci yok.</p>` : html`<div class="tbl-wrap" style="max-height:55vh"><table><thead><tr><th>No</th><th>Ad Soyad</th><th>Şube</th></tr></thead><tbody>
+        ${shown.map(s => html`<tr><td class="mono">${s.no}</td><td>${s.name}</td><td>${[s.grade, s.branch].filter(Boolean).join('/')}</td></tr>`)}</tbody></table></div>`}
+    </${Modal}>`}
+  </div>`;
+}
 function Answers({ exam }) {
   const [list, reload] = useLoad(() => api(`/exams/${exam.id}/answers`), [exam.id]);
+  const [students] = useLoad(() => api('/students'));
   const [man, setMan] = useState(null), [paste, setPaste] = useState(null), [hidden, setHidden] = useState(new Set());
   const T = totalQ(exam);
   const del = a => {
@@ -642,6 +692,7 @@ function Answers({ exam }) {
       <label class="btn">${ic('sheet')} Excel'den al<input type="file" hidden accept=".xlsx,.xls,.csv,.ods" onChange=${fromExcel}/></label>
       <span class="grow"></span><span class="mute">${list ? shown.length + ' form' : ''}</span></div>
     ${unknown > 0 && html`<div class="card hint small row">${ic('alert')} ${unknown} formun numarası öğrenci listesinde yok. Numarayı “Düzelt” ile değiştirin ya da öğrenciyi ekleyin.</div>`}
+    ${list && students && html`<${MissingSummary} exam=${exam} answeredNos=${shown.map(a => a.student_no)} students=${students}/>`}
     ${!list ? html`<${Loading}/>` : !shown.length ? html`<${Empty} icon=${ic('inbox', 40)} title="Henüz form okunmadı" text="Sınavdan sonra formları telefonla okutun; birkaç saniyede biter."><a class="btn accent" href=${'#/oku/' + exam.id}>${ic('camera')} Okutmaya başla</a></${Empty}>`
       : html`<div class="tbl-wrap"><table><thead><tr><th>No</th><th>Ad</th><th>Kit.</th><th>Cevaplar</th><th>Kaynak</th><th></th></tr></thead><tbody>
       ${shown.map(a => html`<tr><td class="mono">${a.student_no}</td><td>${a.name || html`<span class="warn">listede yok</span>`}</td><td>${a.booklet}</td>
@@ -686,6 +737,7 @@ function VeliModal({ exam, rep, onClose }) {
 function Results({ exam }) {
   const [t, setT] = useState(0);
   const [rep, , err] = useLoad(() => api(`/exams/${exam.id}/report?t=${t}`), [exam.id, t]);
+  const [students] = useLoad(() => api('/students'));
   const [view, setView] = useState('liste'), [br, setBr] = useState(''), [veli, setVeli] = useState(false);
   if (!rep) return html`<${Loading} err=${err}/>`;
   if (!exam.key?.A?.trim()) return html`<${Empty} icon=${ic('key', 40)} title="Önce cevap anahtarı" text="Sonuçları hesaplayabilmemiz için cevap anahtarını girin."><a class="btn accent" href=${`#/sinav/${exam.id}/anahtar`}>Cevap anahtarını gir</a></${Empty}>`;
@@ -710,6 +762,7 @@ function Results({ exam }) {
     </div>
     <div class="small mute">Puan: ${{ resmi: `resmi yöntem (${exam.scale === 'kpss' || exam.types?.[rep.t]?.scale === 'kpss' ? 'KPSS formülü' : 'standart puan, ölçeklenmiş'}; ${rep.count} katılımcıya göre)`, soru: 'soru başına puan' }[exam.method] || 'yaklaşık yöntem (sabit katsayılar)'}
       ${exam.link ? ` · bağlı sınav katkısı %${exam.types?.[rep.t]?.linkW ?? exam.linkW}` : ''} · <a href=${`#/sinav/${exam.id}/ayar`}>değiştir</a></div>
+    ${students && html`<${MissingSummary} exam=${exam} answeredNos=${rep.rows.map(r => r.no)} students=${students}/>`}
     ${exam.method === 'resmi' && rep.count < 30 && html`<div class="card hint small row">${ic('alert')} Resmi yöntem katılımcılara göre standart puan hesaplar; ${rep.count} kişiyle puanlar dalgalı olabilir.</div>`}
     ${exam.link && rep.rows.some(r => !r.linked) && html`<div class="card hint small row">${ic('alert')} ${rep.rows.filter(r => !r.linked).length} öğrenci bağlı sınavda bulunamadı; bu öğrencilerde bağlı sınav katkısı ${exam.method === 'resmi' ? 'ortalama (50)' : 'sıfır'} alındı.</div>`}
     ${rep.compare && html`<div class="card"><h3 class="row">${ic('chart')} Kurumlar arası karşılaştırma <span class="small mute">· aynı denemeyi uygulayan ${rep.compare.orgs} kurum</span></h3>
@@ -1759,6 +1812,11 @@ function Scanner({ exam }) {
 }
 
 // ---------- sınav sayfası ----------
+function PdfMissing({ exam }) {
+  const [ans] = useLoad(() => api(`/exams/${exam.id}/answers`), [exam.id, exam.n]);
+  const [students] = useLoad(() => api('/students'));
+  return ans && students ? html`<${MissingSummary} exam=${exam} answeredNos=${ans.map(a => a.student_no)} students=${students}/>` : null;
+}
 function ExamPage({ id, tab, me }) {
   const [exam, reload, err] = useLoad(() => api('/exams/' + id), [id]);
   if (!exam) return html`<div class="wrap"><${Loading} err=${err}/></div>`;
@@ -1775,7 +1833,7 @@ function ExamPage({ id, tab, me }) {
       <a class="btn accent" href=${'#/oku/' + id}>${ic('camera')} Okut</a></div>
     ${at < 6 && html`<${Steps} at=${at} links=${{ 2: `#/sinav/${id}/anahtar`, 3: `#/sinav/${id}/form`, 4: `#/oku/${id}` }}/>`}
     <div class="tabs">${tabs.map(([k, t]) => html`<a href=${`#/sinav/${id}/${k}`} class=${tab === k ? 'on' : ''}>${t}</a>`)}</div>
-    ${tab === 'pdf' && html`<${PdfBatch} key=${exam.id} exam=${exam} api=${api} loadPdfjs=${loadPdfjs} reload=${reload}/>`}
+    ${tab === 'pdf' && html`<div class="stack"><${PdfMissing} exam=${exam}/><${PdfBatch} key=${exam.id} exam=${exam} api=${api} loadPdfjs=${loadPdfjs} reload=${reload}/></div>`}
     ${tab === 'sonuc' && html`<${Results} exam=${exam}/>`}
     ${tab === 'cevap' && html`<${Answers} exam=${exam}/>`}
     ${tab === 'anahtar' && html`<${KeyEdit} exam=${exam} onSaved=${reload}/>`}

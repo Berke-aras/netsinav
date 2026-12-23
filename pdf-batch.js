@@ -28,9 +28,8 @@ export function inspect(r, exam, students) {
   if (mismatch) warnings.push('QR kodu ' + student.name + ' (' + student.no + '), işaretli numara ' + (r.no || 'okunamadı'));
   if (r.unclearNo) warnings.push('Numarada boş, silik veya çift işaret var');
   if (!student) warnings.push('Öğrenciyi seçin');
-  else if (!r.qr?.studentId) warnings.push('Öğrenci numarasını doğrulayın');
   if (student?.grade && exam.grade && String(student.grade) !== String(exam.grade)) warnings.push('Sınıf bilgisi farklı');
-  const checkStudent = warnings.length > 0 && (!student || mismatch || r.unclearNo || !r.qr?.studentId ||
+  const checkStudent = warnings.length > 0 && (!student || mismatch || r.unclearNo ||
     (student.grade && exam.grade && String(student.grade) !== String(exam.grade)));
   if (r.unclearBooklet) warnings.push('Kitapçığı seçin');
   if (r.weak) warnings.push('Silik işaretler (' + r.faint.join(', ') + ')');
@@ -163,6 +162,13 @@ export function PdfBatch({ exam, api, loadPdfjs, reload }) {
   const state = r => r.saved ? 'saved' : r.ignore ? 'skip' : issue(r) ? 'check' : 'ready';
   const ready = rows.filter(r => state(r) === 'ready');
   const checks = rows.filter(r => state(r) === 'check').length;
+  const unsaved = ready.length + checks;
+  useEffect(() => {
+    if (!unsaved) return;
+    const onLeave = e => { e.preventDefault(); e.returnValue = ''; };
+    addEventListener('beforeunload', onLeave);
+    return () => removeEventListener('beforeunload', onLeave);
+  }, [unsaved]);
   const patch = (r, changes) => {
     log({ ...r,...changes });
     setRows(list => list.map(x => x.n === r.n ? { ...x,...changes } : x));
@@ -224,10 +230,14 @@ export function PdfBatch({ exam, api, loadPdfjs, reload }) {
       if (result.saved + skipped.size !== batch.length) throw Error('Kayıt sayısını Okunan formlar bölümünden doğrulayın.');
       const submitted = new Set(ready);
       const refs = new Map(result.receipts.map(x => [x.no,x.scanRef]));
-      setRows(rows.map(r => !submitted.has(r) ? r : skipped.has(r.no) ?
-        { ...r, conflict: skipped.get(r.no) } : { ...r, saved:true, scanRef:refs.get(r.no), student_id:names.get(r.no).id }));
-      taken(new Set([...existing, ...ready.filter(r => !skipped.has(r.no)).map(r => r.no)]));
-      note(result.saved + ' form kaydedildi. ' + result.errors.join(' ')); show(checks || skipped.size ? 'check' : 'all'); reload();
+      const nextRows = rows.map(r => !submitted.has(r) ? r : skipped.has(r.no) ?
+        { ...r, conflict: skipped.get(r.no) } : { ...r, saved:true, scanRef:refs.get(r.no), student_id:names.get(r.no).id });
+      const nextTaken = new Set([...existing, ...ready.filter(r => !skipped.has(r.no)).map(r => r.no)]);
+      setRows(nextRows);
+      taken(nextTaken);
+      const remChecks = nextRows.filter(r => !r.saved && !r.ignore && !r.error).length;
+      const warnRem = remChecks ? ` Dikkat: ${remChecks} form hâlâ "Kontrol gerekli" durumunda ve kaydedilmedi!` : '';
+      note(result.saved + ' form kaydedildi. ' + result.errors.join(' ') + warnRem); show(remChecks ? 'check' : 'all'); reload();
     } catch (err) { note(err.message + ' Kayıtları kontrol edip tekrar deneyin.'); }
     finally { work(''); }
   }
