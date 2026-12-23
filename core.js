@@ -168,8 +168,12 @@ export function report(exam, answers, students = [], linked = null, t = 0) {
     avgScore: r2(g.reduce((s, r) => s + r.score, 0) / g.length), avgNet: r2(g.reduce((s, r) => s + r.net, 0) / g.length),
     sections: exam.sections.map((_, si) => r2(g.reduce((s, r) => s + r.sections[si].net, 0) / g.length)) }))
     .sort((a, b) => b.avgScore - a.avgScore);
-  const sd = n ? r2(Math.sqrt(rows.reduce((s, r) => s + (r.score - avg(x => x.score)) ** 2, 0) / n)) : 0;
-  return { types: types.map(x => x.name), t, rows, questions, kazanim, branches, count: n, avgScore: avg(r => r.score), avgNet: avg(r => r.net), sd,
+  const avgS = avg(x => x.score), avgN = avg(r => r.net);
+  const sd = n ? r2(Math.sqrt(rows.reduce((s, r) => s + (r.score - avgS) ** 2, 0) / n)) : 0;
+  const netSd = n ? r2(Math.sqrt(rows.reduce((s, r) => s + (r.net - avgN) ** 2, 0) / n)) : 0;
+  const range = n ? r2(rows[0].score - rows[n - 1].score) : 0;
+  const cv = n && avgN > 0 ? r2(netSd / avgN * 100) : null;
+  return { types: types.map(x => x.name), t, rows, questions, kazanim, branches, count: n, avgScore: avgS, avgNet: avgN, sd, netSd, range, cv,
     max: n ? rows[0].score : 0, min: n ? rows[n - 1].score : 0,
     sectionAvg: exam.sections.map((s, si) => ({ name: s.name, count: s.count,
       d: avg(r => r.sections[si].d), y: avg(r => r.sections[si].y), b: avg(r => r.sections[si].b), net: avg(r => r.sections[si].net) })) };

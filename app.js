@@ -397,6 +397,16 @@ function ExamEdit({ exam, init, onSaved }) {
     } catch (x) { toast(x, 1); }
   };
   const method = e.method || 'yaklasik';
+  const curBase = +getT('base') || 0;
+  const maxScore = Math.round((curBase + e.sections.reduce((s, x, i) => s + (+x.count || 0) * (+getV('coef', i) || 0), 0)) * 100) / 100;
+  const scaleTo = (base, top) => {
+    const span = top - base;
+    const curW = e.sections.reduce((s, x, i) => s + (+x.count || 0) * Math.max(0, +getV('coef', i) || 0), 0);
+    const totQ = totalQ(e) || 1;
+    const nextCoefs = e.sections.map((x, i) => Math.round((curW > 0 ? Math.max(0, +getV('coef', i) || 0) * (span / curW) : span / totQ) * 1000) / 1000);
+    if (T) setE({ ...e, types: types.map((x, j) => j === ti ? { ...x, base, top, linkW: e.link ? x.linkW : 0, coef: nextCoefs } : x) });
+    else setE({ ...e, base, top, linkW: e.link ? e.linkW : 0, sections: e.sections.map((s, i) => ({ ...s, coef: nextCoefs[i] })) });
+  };
   return html`<div class="stack">
     <div class="card stack">
       <label>Sınavın adı<input class="big-input" value=${e.name} onInput=${x => set('name', x.target.value)} placeholder="Örn. 8. Sınıf LGS Deneme 3"/></label>
@@ -448,6 +458,15 @@ function ExamEdit({ exam, init, onSaved }) {
           <td>${i > 0 && html`<button class="link" title="Yukarı taşı" onClick=${() => upSec(i)}>↑</button>`}${e.sections.length > 1 && html`<button class="link danger" onClick=${() => delSec(i)}>Sil</button>`}</td></tr>`)}
       </tbody></table></div>
       <div class="row"><button onClick=${addSec}>+ Ders ekle</button><span class="small mute grow">Değerleri resmi kaynaktan farklı kullanmak isterseniz serbestçe değiştirebilirsiniz.</span></div>
+      ${method === 'yaklasik' && html`<div class="stack" style="gap:6px">
+        <div class="row" style="gap:8px">
+          <span class="small">Tavan puan: <b>${fmt(maxScore)}</b></span>
+          <span class="grow"></span>
+          <button type="button" class="small-btn" onClick=${() => scaleTo(100, 500)}>500'e ayarla (100–500)</button>
+          <button type="button" class="small-btn" onClick=${() => scaleTo(0, 100)}>100'e ayarla (0–100)</button>
+        </div>
+        ${maxScore > 0 && Math.abs(maxScore - (getT('top') || 500)) > 5 && html`<div class="small warn">En yüksek puan şu an ${fmt(maxScore)} çıkıyor</div>`}
+      </div>`}
       </div>
     </details>
     <details class="card" open=${!!exam?.online}><summary><b>Online sınav</b> <span class="mute small">— öğrenciler kodla internetten çözsün</span></summary>
@@ -977,11 +996,16 @@ function PrintView({ exam, org, mode, arg }) {
 function ReportPrint({ exam, rep, org, parts }) {
   const head = t => html`<div class="row" style="border-bottom:2px solid #111;padding-bottom:6px;margin-bottom:10px">${org?.logo && html`<img src=${org.logo} style="height:34px" alt=""/>`}<div class="grow"><b>${exam.name}</b> — ${t}<div class="small">${org?.name} · ${exam.date || ''} · ${rep.count} katılımcı${rep.types.length > 1 ? ' · ' + rep.types[rep.t] + ' puanına göre' : ''}</div></div></div>`;
   const byBranch = rep.branches.map(b => ({ ...b, rows: rep.rows.filter(r => ([r.grade, r.branch].filter(Boolean).join('/') || 'Şubesiz') === b.name) }));
+  const range = rep.range ?? (rep.count ? Math.round((rep.max - rep.min) * 100) / 100 : 0);
+  const netSd = rep.netSd != null ? rep.netSd : (rep.count ? Math.sqrt(rep.rows.reduce((s, r) => s + (r.net - rep.avgNet) ** 2, 0) / rep.count) : 0);
+  const cv = rep.cv != null ? rep.cv : (rep.avgNet > 0 ? Math.round(netSd / rep.avgNet * 10000) / 100 : null);
+  const cvText = cv == null ? '—' : `%${fmt(cv)} (${cv < 15 ? 'Homojen' : cv < 25 ? 'Orta' : 'Heterojen'})`;
   return html`<div>
     ${parts.genel && html`<div class="page">${head('Genel sonuçlar')}
       <table><tbody><tr><td>Katılımcı</td><td class="n">${rep.count}</td><td>Ortalama net</td><td class="n">${fmt(rep.avgNet)}</td></tr>
         <tr><td>Ortalama puan</td><td class="n">${fmt(rep.avgScore)}</td><td>Standart sapma</td><td class="n">${fmt(rep.sd)}</td></tr>
-        <tr><td>En yüksek</td><td class="n">${fmt(rep.max)}</td><td>En düşük</td><td class="n">${fmt(rep.min)}</td></tr></tbody></table>
+        <tr><td>En yüksek</td><td class="n">${fmt(rep.max)}</td><td>En düşük</td><td class="n">${fmt(rep.min)}</td></tr>
+        <tr><td>Ranj</td><td class="n">${fmt(range)}</td><td>Bağıl değişkenlik</td><td class="n">${cvText}</td></tr></tbody></table>
       ${parts.ders && html`<h3 style="margin-top:16px">Ders ortalamaları</h3><table><thead><tr><th>Ders</th><th class="n">Soru</th><th class="n">D</th><th class="n">Y</th><th class="n">B</th><th class="n">Net</th><th class="n">Başarı</th></tr></thead><tbody>
         ${rep.sectionAvg.map(s => html`<tr><td>${s.name}</td><td class="n">${s.count}</td><td class="n">${fmt(s.d)}</td><td class="n">${fmt(s.y)}</td><td class="n">${fmt(s.b)}</td><td class="n"><b>${fmt(s.net)}</b></td><td class="n">${pct(s.net / s.count)}</td></tr>`)}</tbody></table>`}
       ${parts.sube && html`<h3 style="margin-top:16px">Şube karşılaştırması</h3><table><thead><tr><th>Şube</th><th class="n">Kişi</th>${exam.sections.map(s => html`<th class="n">${s.name.slice(0, 8)}</th>`)}<th class="n">Net</th><th class="n">Puan</th></tr></thead><tbody>
